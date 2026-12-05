@@ -2,6 +2,7 @@
 # Local gate: everything CI checks, run before every commit and push.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+git config core.hooksPath >/dev/null 2>&1 || git config core.hooksPath .githooks  # INTELLIFY-S01: pre-commit gitleaks hook on
 
 echo "1/4 tests"
 node --test tests/*.test.js

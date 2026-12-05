@@ -1,0 +1,51 @@
+# Weekly full-history secret scan (INTELLIFY-S01, Intellify org hygiene): Mon 06:17 EAT. A finding opens one issue
+# (or comments on the open one) with rule, file, line and commit only: the secret is never printed (--redact, the
+# JSON report stays on the runner and is never uploaded). Scan errors fail the job. The commit-time check is the
+# .githooks/pre-commit hook (bin/setup turns it on).
+name: gitleaks-weekly
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mon 06:17 EAT (UTC+3)
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  scan:
+    # ADR-010/011: hosted minutes only until an Intellify-IT runner exists (repo variable RUNNER, a linux runner).
+    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install gitleaks 8.30.1 (checksum-verified)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gl.tgz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gl.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin" && tar -xzf "$RUNNER_TEMP/gl.tgz" -C "$RUNNER_TEMP/bin" gitleaks
+      - name: Scan the full history (redacted)
+        id: scan
+        run: |
+          r="$RUNNER_TEMP/gl.json"
+          "$RUNNER_TEMP/bin/gitleaks" git . --redact --no-banner --log-level error --exit-code 0 \
+            --report-format json --report-path "$r"
+          n=$(jq 'length' "$r")
+          echo "findings=$n" >> "$GITHUB_OUTPUT"
+          echo "gitleaks: $n finding(s)"
+          {
+            echo "The weekly \`gitleaks git\` scan of the full history found $n possible secret(s)."
+            echo "Rule, file, line and commit only; the value is never printed. Rotate a real secret first, then"
+            echo "remove it or add a reviewed \`.gitleaksignore\` fingerprint. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo
+            jq -r '.[] | "- `\(.RuleID)` in `\(.File)` line \(.StartLine), commit \(.Commit[0:12])"' "$r" | sort -u | head -100
+          } > "$RUNNER_TEMP/issue.md"
+      - name: Open or update the finding issue
+        if: steps.scan.outputs.findings != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          t="gitleaks weekly: possible secret in history"
+          n=$(gh issue list --state open --search "\"$t\" in:title" --json number,title --jq ".[] | select(.title == \"$t\") | .number" | head -1)
+          if [ -n "$n" ]; then gh issue comment "$n" --body-file "$RUNNER_TEMP/issue.md"
+          else gh issue create --title "$t" --body-file "$RUNNER_TEMP/issue.md"; fi

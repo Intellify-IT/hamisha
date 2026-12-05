@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Secrets never reach a commit: gitleaks scans the staged change (`gitleaks git --pre-commit --staged`, the
+# successor of `gitleaks protect --staged`). Turned on by bin/setup (core.hooksPath .githooks). INTELLIFY-S01.
+command -v gitleaks >/dev/null 2>&1 || { echo "pre-commit: gitleaks missing (brew install gitleaks); commit refused" >&2; exit 1; }
+exec gitleaks git --pre-commit --staged --redact --no-banner
