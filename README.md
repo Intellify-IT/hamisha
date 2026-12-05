@@ -76,3 +76,5 @@ No dependencies. Node 22 or later.
 - Named sharing (specific people) is not copied automatically; the log lists who to re-share with.
 
 Author: Vincent Wachira. MIT licence.
+
+Version 1.1 (13 Nov 2026: nightly move plus verified clean-up). Last updated 5 Dec 2026
