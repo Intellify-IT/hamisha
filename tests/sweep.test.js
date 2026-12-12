@@ -131,3 +131,91 @@ test('refuses to run without the required settings', () => {
   const api = loadHamisha(w, {});
   assert.throws(() => api.run(), /set oldOwner and rootId/);
 });
+
+// --- HAMISHA-S03: twins are live folders; no duplicate twins; uploads get marked or a reason ---
+
+const twinOf = (w, parent, name) => childrenNamed(w, parent, name).filter((x) => x.kind === 'folder' && x.owner === ME);
+
+test('a file the old owner saves into a twin folder later is copied in place', () => {
+  const { w, api } = setupWorld();
+  api.run();
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  // After the move, the old account keeps working in the live (twin) folder.
+  w.make('file', { id: 'late', name: 'Team update 11 Dec', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [twin.id],
+    updated: w.state.now - 5 * DAY });
+  const sub = w.make('folder', { id: 'late-sub', name: '02 Notes', owner: OLD, parents: [twin.id] });
+  w.make('file', { id: 'late-deep', name: 'Retro', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [sub.getId()],
+    updated: w.state.now - 5 * DAY });
+  api.run();
+  const copies = childrenNamed(w, twin.id, 'Team update 11 Dec');
+  assert.equal(copies.length, 1, 'copied into the twin it was saved in');
+  assert.equal(copies[0].owner, ME);
+  assert.equal(w.items.get('late').name, '[MOVED] Team update 11 Dec');
+  const subTwin = twinOf(w, twin.id, '02 Notes');
+  assert.equal(subTwin.length, 1, 'an old-owner folder inside a twin gets its own twin');
+  assert.equal(childrenNamed(w, subTwin[0].id, 'Retro').length, 1);
+  assert.ok(actions(w, 'copied').some((r) => r[2] === 'Team update 11 Dec'), 'logged');
+});
+
+test('a twin is walked in the same pass it is created', () => {
+  const { w, api } = setupWorld();
+  api.run();
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  assert.equal(w.state.props.get('done:' + twin.id), w.state.props.get('pass'), 'twin finished in this pass');
+});
+
+test('never creates a second twin when the saved twin id cannot be read', () => {
+  const { w, api } = setupWorld();
+  api.run();
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  w.make('file', { id: 'later', name: 'Growth plan v1.1', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['plans'],
+    updated: w.state.now - 5 * DAY });
+  w.state.failGet.add(twin.id);                       // a transient Drive error on getFolderById
+  api.run();
+  assert.equal(twinOf(w, 'client', '01 Plans').length, 1, 'still one twin after a failed lookup');
+  w.state.failGet.clear();
+  w.state.props.delete('d:plans');                   // the saved mapping is lost altogether
+  api.run();
+  assert.equal(twinOf(w, 'client', '01 Plans').length, 1, 'still one twin without the saved mapping');
+  assert.equal(childrenNamed(w, twin.id, 'Growth plan v1.1').length, 1, 'the new file went into the existing twin');
+});
+
+test('a trashed twin is replaced, not reused', () => {
+  const { w, api } = setupWorld();
+  api.run();
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  w.items.get(twin.id).trashed = true;
+  w.make('file', { id: 'later2', name: 'Faith group list', owner: OLD, mime: MIME.GOOGLE_SHEETS, parents: ['plans'],
+    updated: w.state.now - 5 * DAY });
+  api.run();
+  const live = twinOf(w, 'client', '01 Plans').filter((x) => !x.trashed);
+  assert.equal(live.length, 1);
+  assert.equal(childrenNamed(w, live[0].id, 'Faith group list').length, 1, 'nothing copied into the trash');
+});
+
+test('an uploaded file original gets the [MOVED] mark', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'logo', name: 'logo.png', owner: OLD, mime: MIME.PNG, parents: ['client'], size: 42,
+    updated: NOW - 9 * DAY });
+  api.run();
+  assert.equal(w.items.get('logo').name, '[MOVED] logo.png');
+  assert.equal(childrenNamed(w, 'client', 'logo.png').length, 1);
+});
+
+test('an upload that cannot be renamed logs why once, and is marked on a later run', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'kit', name: 'brand-kit.svg', owner: OLD, mime: MIME.PNG, parents: ['client'], size: 7,
+    updated: NOW - 9 * DAY, nameLocked: true });
+  api.run();
+  const failed = actions(w, 'mark-failed').filter((r) => r[2] === 'brand-kit.svg');
+  assert.equal(failed.length, 1, 'one logged reason');
+  assert.match(failed[0][7], /Access denied/);
+  api.run();
+  assert.equal(actions(w, 'mark-failed').filter((r) => r[2] === 'brand-kit.svg').length, 1, 'not logged again each night');
+  assert.equal(childrenNamed(w, 'client', 'brand-kit.svg').length, 1, 'still one copy');
+  w.items.get('kit').nameLocked = false;             // access fixed
+  api.run();
+  assert.equal(w.items.get('kit').name, '[MOVED] brand-kit.svg', 'retried and marked');
+  assert.ok(actions(w, 'marked').some((r) => r[2] === '[MOVED] brand-kit.svg'), 'late mark logged');
+  assert.equal(childrenNamed(w, 'client', 'brand-kit.svg').length, 1, 'still one copy');
+});

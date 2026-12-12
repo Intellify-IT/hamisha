@@ -15,7 +15,7 @@ function iter(list) { let i = 0; return { hasNext: () => i < list.length, next: 
 function createWorld({ me, now }) {
   const items = new Map();
   let seq = 0;
-  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map() };
+  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set() };
 
   function make(kind, fields) {
     const id = fields.id || kind + '-' + (++seq);
@@ -34,7 +34,10 @@ function createWorld({ me, now }) {
       _raw: it,
       getId: () => it.id,
       getName: () => it.name,
-      setName: (n) => { it.name = n; return w; },
+      setName: (n) => {
+        if (it.nameLocked) throw new Error('Access denied: DriveApp.');   // e.g. new owner has view-only access
+        it.name = n; return w;
+      },
       getUrl: () => (it.kind === 'folder' ? 'https://drive.google.com/drive/folders/' : 'https://drive.google.com/file/d/') + it.id + '/view',
       getOwner: () => user(it.owner),
       getParents: () => iter(it.parents.map((p) => wrap(items.get(p)))),
@@ -63,6 +66,7 @@ function createWorld({ me, now }) {
   }
 
   function get(id) {
+    if (state.failGet.has(id)) throw new Error('Service error: Drive');   // a transient Apps Script failure
     const it = items.get(id);
     if (!it) throw new Error('Not found: ' + id);
     return wrap(it);
