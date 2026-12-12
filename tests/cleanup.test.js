@@ -179,5 +179,5 @@ test('an upload marked on a later run is trashed after grace, even though the re
   w.state.now += 4 * DAY;
   const res = cleaner.run();
   assert.equal(w.items.get('kit').trashed, true, statusOf(w, logId, 'kit'));
-  assert.deepEqual(res.trashed, ['brand-kit.svg']);
+  assert.deepEqual([...res.trashed], ['brand-kit.svg']);
 });

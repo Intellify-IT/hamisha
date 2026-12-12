@@ -29,6 +29,7 @@ function cleanup_(resuming) {
   let finished = false;
   try {
     const rows = sheet.getDataRange().getValues();
+    ctx.markedAt = markedTimes_(rows);
     if (rows.length && rows[0][COL.status] !== 'Clean-up') {
       sheet.getRange(1, COL.status + 1, 1, 2).setValues([['Clean-up', 'Clean-up date']]);
     }
@@ -106,7 +107,9 @@ function verifyFile_(ctx, oldId, newId, logged) {
   const copy = got.copy;
   if (original.getName().slice(ctx.c.prefix.length) !== copy.getName()) return 'kept: names differ';
   if (original.getMimeType() !== copy.getMimeType()) return 'kept: file types differ';
-  if (original.getLastUpdated().getTime() > new Date(logged).getTime() + ctx.c.editMarginMs) {
+  // A late mark (sweep checked there was no edit first) is itself a change in Drive; measure from it.
+  const since = Math.max(new Date(logged).getTime(), (ctx.markedAt && ctx.markedAt[oldId]) || 0);
+  if (original.getLastUpdated().getTime() > since + ctx.c.editMarginMs) {
     return 'kept: original edited after it was copied';
   }
   const diff = contentDiff_(ctx, original, copy);
@@ -125,6 +128,18 @@ function verifyFolder_(ctx, oldId, newId, logged) {
   if (got.reason) return got.reason.replace('copy', 'twin folder');
   if (hasLiveChildren_(folder)) return 'kept: folder not empty yet';
   return true;
+}
+
+/** oldId -> time of its latest 'marked' row (the sweep renamed it on a later run). */
+function markedTimes_(rows) {
+  const at = {};
+  for (let r = 1; r < rows.length; r++) {
+    if (rows[r][COL.action] !== 'marked') continue;
+    const m = String(rows[r][COL.oldLink]).match(ID_RE);
+    const t = new Date(rows[r][COL.logged]).getTime();
+    if (m && !isNaN(t)) at[m[1]] = Math.max(at[m[1]] || 0, t);
+  }
+  return at;
 }
 
 function hasLiveChildren_(folder) {

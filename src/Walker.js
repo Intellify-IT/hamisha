@@ -22,7 +22,12 @@ function walk_(ctx, folder, target, path) {
 
 /** A folder the old owner owns: its contents go into a twin the new owner owns. */
 function walkForeign_(ctx, folder, target, path) {
-  const twin = twin_(ctx, folder, target);
+  let twin;
+  try { twin = twin_(ctx, folder, target); } catch (e) {
+    if (e.message !== TWIN_UNSURE) throw e;
+    log_(ctx, ['twin-deferred', path, folder.getName(), folder.getUrl(), '', '', '', 'could not check the existing twin; retry next run']);
+    return;                                // never guess: a wrong guess is a duplicate folder
+  }
   const twinPath = path + '/' + twin.getName();
   walk_(ctx, folder, twin, twinPath);
   walk_(ctx, twin, twin, twinPath); // same pass, even if the parent's listing missed a new twin
@@ -98,6 +103,13 @@ function rename_(ctx, f, path) {
 function remark_(ctx, f, copyId, path) {
   const name = f.getName();
   if (name.indexOf(ctx.c.prefix) === 0 || f.isTrashed() || !isOld_(ctx, f)) return;
+  let made;
+  try { made = DriveApp.getFileById(copyId).getDateCreated().getTime(); } catch (e) {
+    return markFailed_(ctx, f, path, 'copy not found; not marked');
+  }
+  if (f.getLastUpdated().getTime() > made + ctx.c.editMarginMs) {
+    return markFailed_(ctx, f, path, 'edited after it was copied; not marked');   // it holds newer content
+  }
   if (rename_(ctx, f, path)) {
     log_(ctx, ['marked', path, ctx.c.prefix + name, f.getUrl(), copyId, '', '', 'marked on a later run']);
   }
@@ -113,6 +125,7 @@ function markFailed_(ctx, item, path, reason) {
 function markFolder_(ctx, folder) {
   try {
     if (folder.getName().indexOf(ctx.c.prefix) !== 0) folder.setName(ctx.c.prefix + folder.getName());
+    ctx.props.deleteProperty('m:' + folder.getId());
   } catch (e) { markFailed_(ctx, folder, '', 'rename: ' + e.message); }
 }
 
@@ -156,13 +169,15 @@ function savedTwin_(ctx, id) {
 function findTwin_(ctx, target, name) {
   const it = target.getFoldersByName(name);
   let found = null;
+  let unsure = false;
   while (it.hasNext()) {
     const f = it.next();
     if (f.isTrashed()) continue;
-    try { if (f.getOwner().getEmail() !== ctx.me) continue; } catch (e) { continue; }
+    try { if (f.getOwner().getEmail() !== ctx.me) continue; } catch (e) { unsure = true; continue; }
     if (ctx.props.getProperty('twin:' + f.getId())) return f;
     if (!found) found = f;
   }
+  if (!found && unsure) throw new Error(TWIN_UNSURE);  // a same-name folder may be ours; don't create another
   return found;
 }
 

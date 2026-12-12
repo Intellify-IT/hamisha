@@ -12,8 +12,8 @@ A copy is owned by whoever makes it. Hamisha runs as the account that should own
 
 1. Walks one root folder (plus any extra files or folders you list).
 2. Copies every file owned by the old account, if nobody has edited it for 2 days, into the same folder. Files still being worked on wait for a later run.
-3. For folders owned by the old account, creates a twin folder with the same name and puts the contents there. Twins are swept every night too (the old account may keep saving into them), and an existing same-name twin is reused, never duplicated.
-4. Marks each original: renamed `[MOVED] …`, and Google Docs get a first line linking to the new copy, so old links still lead somewhere. A mark that fails (for example, no edit access to rename an upload) is logged once with the reason and retried on later runs.
+3. For folders owned by the old account, creates a twin folder with the same name and puts the contents there. Twins are swept every night too (the old account may keep saving into them), and an existing same-name folder the new owner owns in the same place is reused (Hamisha's own twins first), never duplicated. If Drive can't confirm who owns such a folder, that folder waits for the next run (`twin-deferred` in the log).
+4. Marks each original: renamed `[MOVED] …`, and Google Docs get a first line linking to the new copy, so old links still lead somewhere. A mark that fails (for example, no edit access to rename an upload) is logged once with the reason and retried on later runs, unless the original was edited after it was copied. Clean-up measures edits from the late mark.
 5. Mirrors link sharing. Named people with access are listed in the log for re-sharing.
 6. Writes every action to a log sheet (old link → new link) and emails a short digest when anything moved.
 
