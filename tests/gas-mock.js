@@ -15,7 +15,17 @@ function iter(list) { let i = 0; return { hasNext: () => i < list.length, next: 
 function createWorld({ me, now }) {
   const items = new Map();
   let seq = 0;
-  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set() };
+  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set(),
+    cost: 0, calls: 0, searches: [], continued: 0 };
+  // Each Drive call takes `cost` ms of the clock, so tests can measure a pass against the time cap.
+  const charge = () => { state.calls++; state.now += state.cost; };
+  const charged = (obj) => {
+    Object.keys(obj).forEach((k) => {
+      const fn = obj[k];
+      if (typeof fn === 'function') obj[k] = (...a) => { charge(); return fn(...a); };
+    });
+    return obj;
+  };
 
   function make(kind, fields) {
     const id = fields.id || kind + '-' + (++seq);
@@ -64,7 +74,30 @@ function createWorld({ me, now }) {
       getFoldersByName: (n) => iter(children(it.id, true).filter((x) => x.getName() === n)),
       createFolder: (name) => make('folder', { name, owner: state.me, parents: [it.id] }),
     };
+    charged(w);
     return w;
+  }
+
+  /** Drive search, like DriveApp.searchFiles: only the owner and trashed terms are honoured. */
+  function search(q, folders, start) {
+    const m = /'([^']+)' in owners/.exec(q);
+    const owner = m ? m[1] : null;
+    const all = [...items.values()];
+    const match = (x) => (folders ? x.kind === 'folder' : x.kind !== 'folder') && !x.trashed && (!owner || x.owner === owner);
+    let i = start;
+    const adv = () => { while (i < all.length && !match(all[i])) i++; };
+    state.searches.push({ q, folders, start });
+    return {
+      hasNext: () => { adv(); return i < all.length; },
+      next: () => { adv(); return wrap(all[i++]); },
+      getContinuationToken: () => JSON.stringify({ q, folders, i }),
+    };
+  }
+  function cont(token, folders) {
+    const t = JSON.parse(token);
+    if (t.folders !== folders) throw new Error('Invalid continuation token');
+    state.continued++;
+    return search(t.q, folders, t.i);
   }
 
   function get(id) {
@@ -76,12 +109,15 @@ function createWorld({ me, now }) {
 
   const globals = {
     MimeType: MIME,
-    DriveApp: {
-      Access: ACCESS,
+    DriveApp: Object.assign(charged({
       // Like real Apps Script: getFolderById does NOT fail for a file id, it returns an object anyway.
       getFolderById: (id) => get(id),
       getFileById: (id) => get(id),
-    },
+      searchFiles: (q) => search(q, false, 0),
+      searchFolders: (q) => search(q, true, 0),
+      continueFileIterator: (t) => cont(t, false),
+      continueFolderIterator: (t) => cont(t, true),
+    }), { Access: ACCESS }),
     DocumentApp: {
       openById: (id) => ({ getBody: () => ({
         getText: () => state.texts.get(id) || '',
@@ -105,6 +141,7 @@ function createWorld({ me, now }) {
       getProperty: (k) => (state.props.has(k) ? state.props.get(k) : null),
       setProperty: (k, v) => { state.props.set(k, String(v)); },
       deleteProperty: (k) => { state.props.delete(k); },
+      getKeys: () => [...state.props.keys()],
     }) },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.slice(),
