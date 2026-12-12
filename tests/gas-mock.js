@@ -60,6 +60,7 @@ function createWorld({ me, now }) {
       },
       getFiles: () => iter(children(it.id, false)),
       getFolders: () => iter(children(it.id, true)),
+      getFoldersByName: (n) => iter(children(it.id, true).filter((x) => x.getName() === n)),
       createFolder: (name) => make('folder', { name, owner: state.me, parents: [it.id] }),
     };
     return w;
@@ -102,6 +103,7 @@ function createWorld({ me, now }) {
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => (state.props.has(k) ? state.props.get(k) : null),
       setProperty: (k, v) => { state.props.set(k, String(v)); },
+      deleteProperty: (k) => { state.props.delete(k); },
     }) },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.slice(),
