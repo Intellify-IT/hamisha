@@ -15,12 +15,12 @@ function iter(list) { let i = 0; return { hasNext: () => i < list.length, next: 
 function createWorld({ me, now }) {
   const items = new Map();
   let seq = 0;
-  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map() };
+  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set() };
 
   function make(kind, fields) {
     const id = fields.id || kind + '-' + (++seq);
     const item = Object.assign({ id, kind, parents: [], owner: state.me, trashed: false, editors: [], viewers: [], size: 0,
-      access: ACCESS.PRIVATE, perm: 'VIEW', updated: state.now, mime: kind === 'folder' ? MIME.FOLDER : MIME.PNG }, fields, { id });
+      access: ACCESS.PRIVATE, perm: 'VIEW', updated: state.now, created: state.now, mime: kind === 'folder' ? MIME.FOLDER : MIME.PNG }, fields, { id });
     items.set(id, item);
     return wrap(item);
   }
@@ -34,9 +34,13 @@ function createWorld({ me, now }) {
       _raw: it,
       getId: () => it.id,
       getName: () => it.name,
-      setName: (n) => { it.name = n; return w; },
+      setName: (n) => {
+        if (it.nameLocked) throw new Error('Access denied: DriveApp.');   // e.g. new owner has view-only access
+        it.name = n; it.updated = state.now; return w;   // Drive counts a rename as a change
+      },
       getUrl: () => (it.kind === 'folder' ? 'https://drive.google.com/drive/folders/' : 'https://drive.google.com/file/d/') + it.id + '/view',
-      getOwner: () => user(it.owner),
+      getOwner: () => { if (it.ownerFails) throw new Error('Service error: Drive'); return user(it.owner); },
+      getDateCreated: () => new Date(it.created),
       getParents: () => iter(it.parents.map((p) => wrap(items.get(p)))),
       isTrashed: () => it.trashed,
       setTrashed: (v) => { it.trashed = v; return w; },
@@ -57,12 +61,14 @@ function createWorld({ me, now }) {
       },
       getFiles: () => iter(children(it.id, false)),
       getFolders: () => iter(children(it.id, true)),
+      getFoldersByName: (n) => iter(children(it.id, true).filter((x) => x.getName() === n)),
       createFolder: (name) => make('folder', { name, owner: state.me, parents: [it.id] }),
     };
     return w;
   }
 
   function get(id) {
+    if (state.failGet.has(id)) throw new Error('Service error: Drive');   // a transient Apps Script failure
     const it = items.get(id);
     if (!it) throw new Error('Not found: ' + id);
     return wrap(it);
@@ -98,6 +104,7 @@ function createWorld({ me, now }) {
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => (state.props.has(k) ? state.props.get(k) : null),
       setProperty: (k, v) => { state.props.set(k, String(v)); },
+      deleteProperty: (k) => { state.props.delete(k); },
     }) },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.slice(),

@@ -157,3 +157,27 @@ test('refuses to clean up without the log id', () => {
   const api = loadHamisha(w, { oldOwner: OLD, rootId: 'root' });
   assert.throws(() => api.run(), /set logId/);
 });
+
+test('an upload marked on a later run is trashed after grace, even though the rename counts as an edit', () => {
+  const w = createWorld({ me: ME, now: NOW });
+  w.make('folder', { id: 'root', name: 'Root' });
+  w.make('file', { id: 'kit', name: 'brand-kit.svg', owner: OLD, parents: ['root'], updated: NOW - 5 * DAY, size: 77,
+    nameLocked: true });
+  const base = { oldOwner: OLD, rootId: 'root' };
+  const sweeper = loadHamisha(w, base);
+  sweeper.now(() => w.state.now);
+  sweeper.run();                                       // copied; rename denied
+  w.items.get('kit').nameLocked = false;
+  w.state.now += DAY;
+  sweeper.run();                                       // late mark; Drive bumps the modified time
+  assert.equal(w.items.get('kit').name, '[MOVED] brand-kit.svg');
+  const logId = w.state.props.get('log');
+  w.state.me = OLD;
+  w.state.props = new Map();
+  const cleaner = loadHamisha(w, Object.assign({}, base, { logId }));
+  cleaner.now(() => w.state.now);
+  w.state.now += 4 * DAY;
+  const res = cleaner.run();
+  assert.equal(w.items.get('kit').trashed, true, statusOf(w, logId, 'kit'));
+  assert.deepEqual([...res.trashed], ['brand-kit.svg']);
+});

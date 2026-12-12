@@ -3,6 +3,7 @@
  * Author: Vincent Wachira <vwachira@opencapital.com>
  */
 const TIME_UP = 'HAMISHA_TIME_UP';
+const TWIN_UNSURE = 'HAMISHA_TWIN_UNSURE';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function now_() { return Date.now(); }

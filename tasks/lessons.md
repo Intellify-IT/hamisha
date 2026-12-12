@@ -6,3 +6,7 @@
 - 2026-11-13 · Apps Script `getFolderById` returns an object for a file id instead of failing. Mocks must copy real API quirks; decide file vs folder by MIME type.
 - 2026-11-13 · clasp's sign-in page uses whichever Google account the browser picks, even with a login hint. Confirm the account before pushing.
 - 2026-11-13 · First built as a pasted editor script, then rebuilt to standard (repo, tests, gate, CI). Repo first next time.
+- 2026-12-12 · Twins become the live folders the day they are made. Skipping them in the walk left ~38 files the old account saved later unmoved and unlogged. Walk every folder; only the done-key stops repeats.
+- 2026-12-12 · "Recreate on any lookup error" made duplicate twins. Find by name (owned by the new owner) before creating; a lookup failure is never proof the folder is gone.
+- 2026-12-12 · A failed rename was logged once and never retried, so clean-up kept the original forever ("not marked"). Retry the mark on every pass; log the reason only when it changes.
+- 2026-12-12 · In tests, two runs at the same clock share one pass id and the second does nothing. Advance a day between nightly runs.
