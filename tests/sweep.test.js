@@ -416,11 +416,27 @@ test('a twin created mid-pass is swept for old-owner files saved into it', () =>
 test('Drive quota exhaustion stops the execution instead of skipping every item and claiming pass-done', () => {
   const { w, api } = setupWorld();
   w.make('file', { id: 'q', name: 'Quota doc', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
-    editorsFail: 'Service invoked too many times for one day: driveapp.' });
+    trashedFails: 'Service invoked too many times for one day: driveapp.' });
   nextNight(w);
   assert.throws(() => api.run(), /too many times/);
   assert.equal(actions(w, 'pass-done').length, 0);
   assert.equal(actions(w, 'item-error').length, 0);
+  w.items.get('q').trashedFails = null;                 // the quota resets
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Quota doc').filter((x) => x.owner === ME).length, 1);
+  assert.equal(actions(w, 'copied').filter((r) => r[2] === 'Quota doc').length, 1, 'the copy is logged for clean-up');
+});
+
+test('a quota error while listing who has access still logs the copy and marks the original', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'q2', name: 'Quota deck', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    editorsFail: 'Service invoked too many times for one day: driveapp.' });
+  nextNight(w); api.run();
+  w.items.get('q2').editorsFail = null;
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Quota deck').filter((x) => x.owner === ME).length, 1, 'one copy');
+  assert.equal(actions(w, 'copied').filter((r) => r[2] === 'Quota deck').length, 1, 'copied row for clean-up');
+  assert.equal(w.items.get('q2').name, '[MOVED] Quota deck');
 });
 
 test('a failure after the copy is made never leads to a second copy', () => {

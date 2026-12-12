@@ -52,7 +52,7 @@ function createWorld({ me, now }) {
       getOwner: () => { if (it.ownerFails) throw new Error('Service error: Drive'); return user(it.owner); },
       getDateCreated: () => new Date(it.created),
       getParents: () => iter(it.parents.map((p) => wrap(items.get(p)))),
-      isTrashed: () => it.trashed,
+      isTrashed: () => { if (it.trashedFails) throw new Error(it.trashedFails); return it.trashed; },
       setTrashed: (v) => { it.trashed = v; return w; },
       getSize: () => it.size,
       getMimeType: () => it.mime,

@@ -43,7 +43,7 @@ function searchPhase_(ctx, name, visit) {
 }
 
 /** Drive-wide failures (daily quota, outage): stop the execution, never skip items over them. */
-const FATAL = /too many times|quota|rate limit|service unavailable|server error|temporarily/i;
+const FATAL = /too many times|quota|rate limit exceeded/i;
 
 /**
  * One item. A failure on the item itself (e.g. a file the new owner may not copy) is logged once
@@ -168,18 +168,15 @@ function handleFile_(ctx, f, target, path) {
   if (idleDays_(f) < ctx.c.idleDays) return;                    // still being worked on
 
   const copy = f.makeCopy(f.getName(), target);
-  ctx.props.setProperty('f:' + id, copy.getId());   // first, so a later failure can never cause a second copy
   const link = mirrorLinkSharing_(f, copy);
   let others;
   try {
     others = f.getEditors().concat(f.getViewers())
       .map((u) => u.getEmail())
       .filter((e) => e && e !== ctx.c.oldOwner && e !== ctx.me);
-  } catch (e) {
-    if (FATAL.test(e.message)) throw e;                 // f: is saved, so the resume marks it, never recopies
-    others = ['check: ' + e.message];                   // the copy exists: log it whatever happens
-  }
+  } catch (e) { others = ['check: ' + e.message]; }      // the copy exists: mark and log it whatever happens
   markOriginal_(ctx, f, copy, path);
+  ctx.props.setProperty('f:' + id, copy.getId());
   ctx.moved.push(f.getName());
   log_(ctx, ['copied', path, copy.getName(), f.getUrl(), copy.getId(), copy.getUrl(), others.join(' '), link]);
 }
