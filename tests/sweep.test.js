@@ -340,3 +340,14 @@ test('old-owner files outside the root and the extra ids are left alone', () => 
   assert.equal(w.items.get('loose').name, 'Loose');
   assert.equal([...w.items.values()].filter((x) => x.name === 'Board pack' || x.name === 'Loose').length, 2, 'no copies');
 });
+
+test('a pass left by v1.2 (no leg) is replaced by a new pass, so its folder keys are not trusted', () => {
+  const { w, api } = setupWorld();
+  w.state.props.set('pass', '123');
+  w.state.props.set('done:plans', '123');                   // v1.2 finished this folder in its pass
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
+  assert.notEqual(w.state.props.get('pass'), '123');
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  assert.deepEqual(w.items.get('mine-in-plans').parents, [twin.id], 'my file in the old folder still moved');
+});

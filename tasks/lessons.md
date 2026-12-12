@@ -10,3 +10,4 @@
 - 2026-12-12 · "Recreate on any lookup error" made duplicate twins. Find by name (owned by the new owner) before creating; a lookup failure is never proof the folder is gone.
 - 2026-12-12 · A failed rename was logged once and never retried, so clean-up kept the original forever ("not marked"). Retry the mark on every pass; log the reason only when it changes.
 - 2026-12-12 · In tests, two runs at the same clock share one pass id and the second does nothing. Advance a day between nightly runs.
+- 2026-12-12 · Walking every folder to find a few old-owner files spent the whole 5-minute budget on hundreds of our own photos; a folder that can't finish in one execution never gets its done-key, so every resume restarts it and burns the daily trigger quota. Search for the old owner's items instead, save the search token, and cap executions per day.
