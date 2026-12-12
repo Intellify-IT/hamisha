@@ -31,7 +31,7 @@ function searchPhase_(ctx, name, visit) {
       tick_(ctx);
       tok = it.getContinuationToken();
       if (!it.hasNext()) break;
-      visit(ctx, it.next());
+      visitSafely_(ctx, it.next(), visit);
       if (++n % 25 === 0) ctx.props.setProperty(tokKey, tok);
     }
   } catch (e) {
@@ -42,14 +42,37 @@ function searchPhase_(ctx, name, visit) {
   ctx.props.deleteProperty(tokKey);
 }
 
-/** An old-owner folder: make sure its twin exists, then move the new owner's own files into it. */
+/**
+ * One search result. A failure on one item (e.g. a file the new owner may not copy) is logged once
+ * per reason and skipped, so it cannot hold the pass back; the time cap still stops the execution.
+ */
+function visitSafely_(ctx, item, visit) {
+  try { visit(ctx, item); } catch (e) {
+    if (e.message === TIME_UP) throw e;
+    let id = '', name = '', url = '';
+    try { id = item.getId(); name = item.getName(); url = item.getUrl(); } catch (e2) { /* log what we can */ }
+    const key = 'e:' + id;
+    if (ctx.props.getProperty(key) === e.message) return;
+    ctx.props.setProperty(key, e.message);
+    log_(ctx, ['item-error', '', name, url, '', '', '', e.message]);
+  }
+}
+
+/**
+ * An old-owner folder in scope: make sure its twin exists, then move the new owner's own files into
+ * it. The old owner's files inside are left to the files search, so a big folder is not relisted.
+ */
 function visitFolder_(ctx, folder) {
   const doneKey = 'done:' + folder.getId();
   if (ctx.props.getProperty(doneKey) === ctx.pass) return;
   const t = targetOf_(ctx, folder, 0);
-  if (t && t.f.getId() !== folder.getId()) {
+  if (!t) return;                            // out of scope, or its twin deferred: no done-key, retried
+  if (t.f.getId() !== folder.getId()) {
     const files = folder.getFiles();
-    while (files.hasNext()) handleFile_(ctx, files.next(), t.f, t.path);
+    while (files.hasNext()) {
+      const f = files.next();
+      if (!isOld_(ctx, f)) handleFile_(ctx, f, t.f, t.path);
+    }
   }
   ctx.props.setProperty(doneKey, ctx.pass);
 }
@@ -75,7 +98,10 @@ function targetOf_(ctx, folder, depth) {
   let t = cachedTarget_(ctx, ctx.props.getProperty(key));
   if (t === undefined) {
     t = computeTarget_(ctx, folder, depth);
-    try { ctx.props.setProperty(key, ctx.leg + '|' + (t ? t.f.getId() + '|' + t.path : '-')); } catch (e) { /* cache only */ }
+    // A deferred twin is not cached, so a later execution tries again; out of scope is cached short.
+    if (t !== DEFERRED) {
+      try { ctx.props.setProperty(key, ctx.leg + '|' + (t ? t.f.getId() + '|' + t.path : '-')); } catch (e) { /* cache only */ }
+    } else t = null;
   }
   ctx.memo[id] = t;
   return t;
@@ -89,6 +115,8 @@ function cachedTarget_(ctx, v) {
   const cut = rest.indexOf('|');
   try { return { f: DriveApp.getFolderById(rest.slice(0, cut)), path: rest.slice(cut + 1) }; } catch (e) { return undefined; }
 }
+
+const DEFERRED = { deferred: true };
 
 function computeTarget_(ctx, folder, depth) {
   if (depth > 100) return null;                               // a parent loop; never expected
@@ -108,7 +136,7 @@ function computeTarget_(ctx, folder, depth) {
   try { twin = twin_(ctx, folder, up.f); } catch (e) {
     if (e.message !== TWIN_UNSURE) throw e;
     log_(ctx, ['twin-deferred', up.path, folder.getName(), folder.getUrl(), '', '', '', 'could not check the existing twin; retry next run']);
-    return null;                           // never guess: a wrong guess is a duplicate folder
+    return DEFERRED;                       // never guess: a wrong guess is a duplicate folder
   }
   return { f: twin, path: up.path + '/' + twin.getName() };
 }

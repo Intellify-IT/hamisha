@@ -29,7 +29,7 @@ Only an owner can delete a file, so the same project, deployed under the **old**
 
 Emptied `[MOVED]` folders are trashed the same way. Every decision goes back into the log (*trashed*, *waiting*, or *kept: reason*). It uses the trash, not permanent deletion, so Drive keeps everything for 30 days. Set `cleanup: false` to verify and report without trashing.
 
-Long runs pause before Apps Script's 6-minute cap and resume a minute later from the saved search position (a resume never restarts the search). A pass stops for the day after 6 executions or 30 minutes (`pass-paused` in the log), because Apps Script's daily trigger runtime is shared with your other scripts; the next nightly run continues the same pass. A new pass starts only after `pass-done`.
+Long runs pause before Apps Script's 6-minute cap and resume a minute later from the saved search position (a resume never restarts the search). A pass stops for the day after 6 executions or 30 minutes (`pass-paused` in the log), because Apps Script's daily trigger runtime is shared with your other scripts; the next nightly run continues the same pass. A new pass starts only after `pass-done`. Running `run()` or `setup()` by hand counts as a new night and starts a fresh daily budget. An item that fails on its own (for example, a file the new owner may not copy) is logged once as `item-error` with the reason and skipped, so it never holds the pass back.
 
 ## Setup
 

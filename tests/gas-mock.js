@@ -64,6 +64,7 @@ function createWorld({ me, now }) {
       setSharing: (a, p) => { it.access = a; it.perm = p; return w; },
       moveTo: (folder) => { it.parents = [folder.getId()]; return w; },
       makeCopy: (name, folder) => {
+        if (it.copyFails) throw new Error('Access denied: copying is disabled for this file');
         const c = make('file', { name, mime: it.mime, owner: state.me, parents: [folder.getId()], size: it.size,
           tabs: it.tabs ? JSON.parse(JSON.stringify(it.tabs)) : undefined });
         if (state.texts.has(it.id)) state.texts.set(c.getId(), state.texts.get(it.id));
