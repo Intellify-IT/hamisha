@@ -20,7 +20,7 @@ function createWorld({ me, now }) {
   function make(kind, fields) {
     const id = fields.id || kind + '-' + (++seq);
     const item = Object.assign({ id, kind, parents: [], owner: state.me, trashed: false, editors: [], viewers: [], size: 0,
-      access: ACCESS.PRIVATE, perm: 'VIEW', updated: state.now, mime: kind === 'folder' ? MIME.FOLDER : MIME.PNG }, fields, { id });
+      access: ACCESS.PRIVATE, perm: 'VIEW', updated: state.now, created: state.now, mime: kind === 'folder' ? MIME.FOLDER : MIME.PNG }, fields, { id });
     items.set(id, item);
     return wrap(item);
   }
@@ -36,10 +36,11 @@ function createWorld({ me, now }) {
       getName: () => it.name,
       setName: (n) => {
         if (it.nameLocked) throw new Error('Access denied: DriveApp.');   // e.g. new owner has view-only access
-        it.name = n; return w;
+        it.name = n; it.updated = state.now; return w;   // Drive counts a rename as a change
       },
       getUrl: () => (it.kind === 'folder' ? 'https://drive.google.com/drive/folders/' : 'https://drive.google.com/file/d/') + it.id + '/view',
-      getOwner: () => user(it.owner),
+      getOwner: () => { if (it.ownerFails) throw new Error('Service error: Drive'); return user(it.owner); },
+      getDateCreated: () => new Date(it.created),
       getParents: () => iter(it.parents.map((p) => wrap(items.get(p)))),
       isTrashed: () => it.trashed,
       setTrashed: (v) => { it.trashed = v; return w; },

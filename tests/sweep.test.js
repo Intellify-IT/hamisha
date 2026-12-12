@@ -220,3 +220,35 @@ test('an upload that cannot be renamed logs why once, and is marked on a later r
   assert.ok(actions(w, 'marked').some((r) => r[2] === '[MOVED] brand-kit.svg'), 'late mark logged');
   assert.equal(childrenNamed(w, 'client', 'brand-kit.svg').filter((x) => x.owner === ME).length, 1, 'still one copy');
 });
+
+test('a twin whose owner cannot be checked is not duplicated; the folder waits for the next run', () => {
+  const { w, api } = setupWorld();
+  api.run();
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  w.make('file', { id: 'later3', name: 'UAT 5 Dec', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['plans'],
+    updated: w.state.now - 5 * DAY });
+  w.state.failGet.add(twin.id);
+  w.items.get(twin.id).ownerFails = true;              // the same Drive outage hits the name lookup too
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true, 'the rest of the tree is still swept');
+  assert.equal([...w.items.values()].filter((x) => x.kind === 'folder' && x.name === '01 Plans' && x.parents.includes('client')).length, 1,
+    'no second twin');
+  assert.ok(actions(w, 'twin-deferred').length >= 1, 'the skip is logged');
+  w.state.failGet.clear();
+  w.items.get(twin.id).ownerFails = false;
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, twin.id, 'UAT 5 Dec').length, 1, 'moved on the next run');
+});
+
+test('a late mark is not applied when the original was edited after it was copied', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'kit2', name: 'palette.png', owner: OLD, mime: MIME.PNG, parents: ['client'], size: 9,
+    updated: NOW - 9 * DAY, nameLocked: true });
+  api.run();
+  nextNight(w);
+  w.items.get('kit2').updated = w.state.now;          // the old account edited it after the copy was made
+  w.items.get('kit2').nameLocked = false;
+  nextNight(w); nextNight(w); api.run();
+  assert.equal(w.items.get('kit2').name, 'palette.png', 'not pointed away from newer content');
+  assert.ok(actions(w, 'mark-failed').some((r) => r[2] === 'palette.png' && /edited after/.test(r[7])));
+});
