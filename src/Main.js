@@ -40,7 +40,7 @@ function sweep_(resuming) {
   let finished = false;
   try {
     ctx.root = DriveApp.getFolderById(ctx.c.rootId);
-    ctx.c.extraIds.forEach((id) => sweepExtra_(ctx, id));
+    ctx.c.extraIds.forEach((id) => visitSafely_(ctx, id, sweepExtra_));
     searchPhase_(ctx, 'folders', visitFolder_);
     searchPhase_(ctx, 'files', visitFile_);
     finished = true;
@@ -109,6 +109,7 @@ function prune_(props, prefixes) {
   });
 }
 
+/** An extra id, passed as the id string (visitSafely_ logs it by that id if it fails). */
 function sweepExtra_(ctx, id) {
   // Decide by MIME type: getFolderById does not fail for a file id in Apps Script.
   const item = DriveApp.getFileById(id);

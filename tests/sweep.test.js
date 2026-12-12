@@ -410,3 +410,45 @@ test('a twin created mid-pass is swept for old-owner files saved into it', () =>
   assert.equal(childrenNamed(w, twin.id, 'Q2').filter((x) => x.owner === ME).length, 1);
   assert.equal(twinOf(w, 'client', '03 Reports').length, 1);
 });
+
+// --- W3 fix-check notes on #6 ---
+
+test('Drive quota exhaustion stops the execution instead of skipping every item and claiming pass-done', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'q', name: 'Quota doc', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    editorsFail: 'Service invoked too many times for one day: driveapp.' });
+  nextNight(w);
+  assert.throws(() => api.run(), /too many times/);
+  assert.equal(actions(w, 'pass-done').length, 0);
+  assert.equal(actions(w, 'item-error').length, 0);
+});
+
+test('a failure after the copy is made never leads to a second copy', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'half', name: 'Half done', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    editorsFail: 'Access denied: permissions' });
+  nextNight(w); api.run();
+  w.items.get('half').editorsFail = null;
+  nextNight(w); api.run();
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Half done').filter((x) => x.owner === ME).length, 1, 'one copy only');
+});
+
+test('an extra id that fails is logged as item-error and the pass still ends', () => {
+  const { w, api } = setupWorld({ extraIds: ['stuck'] });
+  w.make('file', { id: 'stuck', name: 'Stuck', owner: OLD, updated: NOW - 9 * DAY, copyFails: true });
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
+  assert.equal(actions(w, 'item-error').filter((r) => r[2] === 'stuck').length, 1, 'logged by its id');
+});
+
+test('an error key is cleared once the item succeeds, so a later failure is logged again', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'locked2', name: 'Locked', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY, copyFails: true });
+  nextNight(w); api.run();
+  assert.ok(w.state.props.has('e:locked2'));
+  w.items.get('locked2').copyFails = false;
+  nextNight(w); api.run();
+  assert.ok(!w.state.props.has('e:locked2'), 'cleared on success');
+  assert.equal(childrenNamed(w, 'client', 'Locked').filter((x) => x.owner === ME).length, 1);
+});

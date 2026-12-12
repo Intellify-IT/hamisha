@@ -42,20 +42,28 @@ function searchPhase_(ctx, name, visit) {
   ctx.props.deleteProperty(tokKey);
 }
 
+/** Drive-wide failures (daily quota, outage): stop the execution, never skip items over them. */
+const FATAL = /too many times|quota|rate limit|service unavailable|server error|temporarily/i;
+
 /**
- * One search result. A failure on one item (e.g. a file the new owner may not copy) is logged once
- * per reason and skipped, so it cannot hold the pass back; the time cap still stops the execution.
+ * One item. A failure on the item itself (e.g. a file the new owner may not copy) is logged once
+ * per reason and skipped, so it cannot hold the pass back; the time cap and Drive-wide failures
+ * still stop the execution. The error key is cleared when the item later succeeds.
  */
 function visitSafely_(ctx, item, visit) {
+  let id = typeof item === 'string' ? item : '';
+  if (!id) { try { id = item.getId(); } catch (e) { /* logged below if the visit fails too */ } }
+  const key = 'e:' + id;
   try { visit(ctx, item); } catch (e) {
-    if (e.message === TIME_UP) throw e;
-    let id = '', name = '', url = '';
-    try { id = item.getId(); name = item.getName(); url = item.getUrl(); } catch (e2) { /* log what we can */ }
-    const key = 'e:' + id;
+    if (e.message === TIME_UP || FATAL.test(e.message)) throw e;
+    let name = id, url = '';
+    if (typeof item !== 'string') { try { name = item.getName(); url = item.getUrl(); } catch (e2) { /* log what we can */ } }
     if (ctx.props.getProperty(key) === e.message) return;
     ctx.props.setProperty(key, e.message);
     log_(ctx, ['item-error', '', name, url, '', '', '', e.message]);
+    return;
   }
+  if (ctx.props.getProperty(key) !== null) ctx.props.deleteProperty(key);
 }
 
 /**
@@ -160,12 +168,18 @@ function handleFile_(ctx, f, target, path) {
   if (idleDays_(f) < ctx.c.idleDays) return;                    // still being worked on
 
   const copy = f.makeCopy(f.getName(), target);
+  ctx.props.setProperty('f:' + id, copy.getId());   // first, so a later failure can never cause a second copy
   const link = mirrorLinkSharing_(f, copy);
-  const others = f.getEditors().concat(f.getViewers())
-    .map((u) => u.getEmail())
-    .filter((e) => e && e !== ctx.c.oldOwner && e !== ctx.me);
+  let others;
+  try {
+    others = f.getEditors().concat(f.getViewers())
+      .map((u) => u.getEmail())
+      .filter((e) => e && e !== ctx.c.oldOwner && e !== ctx.me);
+  } catch (e) {
+    if (FATAL.test(e.message)) throw e;                 // f: is saved, so the resume marks it, never recopies
+    others = ['check: ' + e.message];                   // the copy exists: log it whatever happens
+  }
   markOriginal_(ctx, f, copy, path);
-  ctx.props.setProperty('f:' + id, copy.getId());
   ctx.moved.push(f.getName());
   log_(ctx, ['copied', path, copy.getName(), f.getUrl(), copy.getId(), copy.getUrl(), others.join(' '), link]);
 }

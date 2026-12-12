@@ -57,7 +57,7 @@ function createWorld({ me, now }) {
       getSize: () => it.size,
       getMimeType: () => it.mime,
       getLastUpdated: () => new Date(it.updated),
-      getEditors: () => it.editors.map(user),
+      getEditors: () => { if (it.editorsFail) throw new Error(it.editorsFail); return it.editors.map(user); },
       getViewers: () => it.viewers.map(user),
       getSharingAccess: () => it.access,
       getSharingPermission: () => it.perm,
