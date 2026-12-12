@@ -7,5 +7,7 @@
 - [x] Walk twin folders so files saved into them later are moved (HAMISHA-S03)
 - [x] Reuse an existing same-name twin; never create a second (HAMISHA-S03)
 - [x] Retry the [MOVED] rename on later passes; log a failed mark once per reason (HAMISHA-S03)
+- [x] Find old-owner items by Drive search, resume from the saved token, pause after the daily budget (HAMISHA-S04)
+- [ ] After deploy (W-O2): first nightly run ends with pass-done; the ~24 Personal Work — Review files are copied
 - [ ] After deploy: W-O2 merges the existing duplicate twins by hand (e.g. Moriah "01 Plans & Decisions", "99 Archive")
 - [ ] After deploy: W-O2 sets cleanup:true in the clean-up project's Settings.js

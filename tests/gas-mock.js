@@ -15,7 +15,17 @@ function iter(list) { let i = 0; return { hasNext: () => i < list.length, next: 
 function createWorld({ me, now }) {
   const items = new Map();
   let seq = 0;
-  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set() };
+  const state = { me, now, mails: [], triggers: [], props: new Map(), docs: new Map(), texts: new Map(), sheets: new Map(), failGet: new Set(),
+    cost: 0, calls: 0, searches: [], continued: 0 };
+  // Each Drive call takes `cost` ms of the clock, so tests can measure a pass against the time cap.
+  const charge = () => { state.calls++; state.now += state.cost; };
+  const charged = (obj) => {
+    Object.keys(obj).forEach((k) => {
+      const fn = obj[k];
+      if (typeof fn === 'function') obj[k] = (...a) => { charge(); return fn(...a); };
+    });
+    return obj;
+  };
 
   function make(kind, fields) {
     const id = fields.id || kind + '-' + (++seq);
@@ -42,18 +52,19 @@ function createWorld({ me, now }) {
       getOwner: () => { if (it.ownerFails) throw new Error('Service error: Drive'); return user(it.owner); },
       getDateCreated: () => new Date(it.created),
       getParents: () => iter(it.parents.map((p) => wrap(items.get(p)))),
-      isTrashed: () => it.trashed,
+      isTrashed: () => { if (it.trashedFails) throw new Error(it.trashedFails); return it.trashed; },
       setTrashed: (v) => { it.trashed = v; return w; },
       getSize: () => it.size,
       getMimeType: () => it.mime,
       getLastUpdated: () => new Date(it.updated),
-      getEditors: () => it.editors.map(user),
+      getEditors: () => { if (it.editorsFail) throw new Error(it.editorsFail); return it.editors.map(user); },
       getViewers: () => it.viewers.map(user),
       getSharingAccess: () => it.access,
       getSharingPermission: () => it.perm,
       setSharing: (a, p) => { it.access = a; it.perm = p; return w; },
       moveTo: (folder) => { it.parents = [folder.getId()]; return w; },
       makeCopy: (name, folder) => {
+        if (it.copyFails) throw new Error('Access denied: copying is disabled for this file');
         const c = make('file', { name, mime: it.mime, owner: state.me, parents: [folder.getId()], size: it.size,
           tabs: it.tabs ? JSON.parse(JSON.stringify(it.tabs)) : undefined });
         if (state.texts.has(it.id)) state.texts.set(c.getId(), state.texts.get(it.id));
@@ -64,7 +75,30 @@ function createWorld({ me, now }) {
       getFoldersByName: (n) => iter(children(it.id, true).filter((x) => x.getName() === n)),
       createFolder: (name) => make('folder', { name, owner: state.me, parents: [it.id] }),
     };
+    charged(w);
     return w;
+  }
+
+  /** Drive search, like DriveApp.searchFiles: only the owner and trashed terms are honoured. */
+  function search(q, folders, start) {
+    const m = /'([^']+)' in owners/.exec(q);
+    const owner = m ? m[1] : null;
+    const all = [...items.values()];
+    const match = (x) => (folders ? x.kind === 'folder' : x.kind !== 'folder') && !x.trashed && (!owner || x.owner === owner);
+    let i = start;
+    const adv = () => { while (i < all.length && !match(all[i])) i++; };
+    state.searches.push({ q, folders, start });
+    return {
+      hasNext: () => { adv(); return i < all.length; },
+      next: () => { adv(); return wrap(all[i++]); },
+      getContinuationToken: () => JSON.stringify({ q, folders, i }),
+    };
+  }
+  function cont(token, folders) {
+    const t = JSON.parse(token);
+    if (t.folders !== folders) throw new Error('Invalid continuation token');
+    state.continued++;
+    return search(t.q, folders, t.i);
   }
 
   function get(id) {
@@ -76,12 +110,15 @@ function createWorld({ me, now }) {
 
   const globals = {
     MimeType: MIME,
-    DriveApp: {
-      Access: ACCESS,
+    DriveApp: Object.assign(charged({
       // Like real Apps Script: getFolderById does NOT fail for a file id, it returns an object anyway.
       getFolderById: (id) => get(id),
       getFileById: (id) => get(id),
-    },
+      searchFiles: (q) => search(q, false, 0),
+      searchFolders: (q) => search(q, true, 0),
+      continueFileIterator: (t) => cont(t, false),
+      continueFolderIterator: (t) => cont(t, true),
+    }), { Access: ACCESS }),
     DocumentApp: {
       openById: (id) => ({ getBody: () => ({
         getText: () => state.texts.get(id) || '',
@@ -105,6 +142,7 @@ function createWorld({ me, now }) {
       getProperty: (k) => (state.props.has(k) ? state.props.get(k) : null),
       setProperty: (k, v) => { state.props.set(k, String(v)); },
       deleteProperty: (k) => { state.props.delete(k); },
+      getKeys: () => [...state.props.keys()],
     }) },
     ScriptApp: {
       getProjectTriggers: () => state.triggers.slice(),

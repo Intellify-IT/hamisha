@@ -3,34 +3,150 @@
  * Author: Vincent Wachira <vwachira@opencapital.com>
  */
 
-/** Walk a folder; `target` is where its files should end up (itself, or its twin). */
-function walk_(ctx, folder, target, path) {
-  tick_(ctx);
+/**
+ * Run one Drive search for the old owner's folders or files, continuing from the saved token.
+ * The token is taken before each item, so an item cut off by the time cap is redone, never lost,
+ * and a resume carries on where the last execution stopped instead of starting the search again.
+ */
+function searchPhase_(ctx, name, visit) {
+  const doneKey = 'phase:' + name;
+  if (ctx.props.getProperty(doneKey) === ctx.pass) return;
+  const tokKey = 'tok:' + name;
+  const folders = name === 'folders';
+  const saved = ctx.props.getProperty(tokKey);
+  let it = null;
+  if (saved) {
+    try { it = folders ? DriveApp.continueFolderIterator(saved) : DriveApp.continueFileIterator(saved); } catch (e) {
+      log_(ctx, ['search-restarted', '', name, '', '', '', '', 'saved search token not accepted: ' + e.message]);
+    }
+  }
+  if (!it) {
+    const q = "'" + ctx.c.oldOwner.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "' in owners and trashed = false";
+    it = folders ? DriveApp.searchFolders(q) : DriveApp.searchFiles(q + " and mimeType != '" + MimeType.FOLDER + "'");
+  }
+  let tok = saved;
+  let n = 0;
+  try {
+    for (;;) {
+      tick_(ctx);
+      tok = it.getContinuationToken();
+      if (!it.hasNext()) break;
+      visitSafely_(ctx, it.next(), visit);
+      if (++n % 25 === 0) ctx.props.setProperty(tokKey, tok);
+    }
+  } catch (e) {
+    if (tok) ctx.props.setProperty(tokKey, tok);
+    throw e;
+  }
+  ctx.props.setProperty(doneKey, ctx.pass);
+  ctx.props.deleteProperty(tokKey);
+}
+
+/** Drive-wide failures (daily quota, outage): stop the execution, never skip items over them. */
+const FATAL = /too many times|quota|rate limit exceeded/i;
+
+/**
+ * One item. A failure on the item itself (e.g. a file the new owner may not copy) is logged once
+ * per reason and skipped, so it cannot hold the pass back; the time cap and Drive-wide failures
+ * still stop the execution. The error key is cleared when the item later succeeds.
+ */
+function visitSafely_(ctx, item, visit) {
+  let id = typeof item === 'string' ? item : '';
+  if (!id) { try { id = item.getId(); } catch (e) { /* logged below if the visit fails too */ } }
+  const key = 'e:' + id;
+  try { visit(ctx, item); } catch (e) {
+    if (e.message === TIME_UP || FATAL.test(e.message)) throw e;
+    let name = id, url = '';
+    if (typeof item !== 'string') { try { name = item.getName(); url = item.getUrl(); } catch (e2) { /* log what we can */ } }
+    if (ctx.props.getProperty(key) === e.message) return;
+    ctx.props.setProperty(key, e.message);
+    log_(ctx, ['item-error', '', name, url, '', '', '', e.message]);
+    return;
+  }
+  if (ctx.props.getProperty(key) !== null) ctx.props.deleteProperty(key);
+}
+
+/**
+ * An old-owner folder in scope: make sure its twin exists, then move the new owner's own files into
+ * it. The old owner's files inside are left to the files search, so a big folder is not relisted.
+ */
+function visitFolder_(ctx, folder) {
   const doneKey = 'done:' + folder.getId();
-  if (ctx.props.getProperty(doneKey) === ctx.pass) return; // finished earlier in this pass
-  const files = folder.getFiles();
-  while (files.hasNext()) handleFile_(ctx, files.next(), target, path);
-  const subs = folder.getFolders();
-  while (subs.hasNext()) {
-    const sub = subs.next();
-    // Twins are walked too: they are the live folders, so the old owner keeps saving into them.
-    if (isOld_(ctx, sub)) walkForeign_(ctx, sub, target, path);
-    else walk_(ctx, sub, sub, path + '/' + sub.getName());
+  if (ctx.props.getProperty(doneKey) === ctx.pass) return;
+  const t = targetOf_(ctx, folder, 0);
+  if (!t) return;                            // out of scope, or its twin deferred: no done-key, retried
+  if (t.f.getId() !== folder.getId()) {
+    const files = folder.getFiles();
+    while (files.hasNext()) {
+      const f = files.next();
+      if (!isOld_(ctx, f)) handleFile_(ctx, f, t.f, t.path);
+    }
   }
   ctx.props.setProperty(doneKey, ctx.pass);
 }
 
-/** A folder the old owner owns: its contents go into a twin the new owner owns. */
-function walkForeign_(ctx, folder, target, path) {
-  let twin;
-  try { twin = twin_(ctx, folder, target); } catch (e) {
-    if (e.message !== TWIN_UNSURE) throw e;
-    log_(ctx, ['twin-deferred', path, folder.getName(), folder.getUrl(), '', '', '', 'could not check the existing twin; retry next run']);
-    return;                                // never guess: a wrong guess is a duplicate folder
+/** An old-owner file: copy it into its folder's target, if that folder is in scope. */
+function visitFile_(ctx, f) {
+  if (f.getName().indexOf(ctx.c.prefix) === 0) return;     // an original already replaced
+  const parents = f.getParents();
+  let t = null;
+  while (!t && parents.hasNext()) t = targetOf_(ctx, parents.next(), 0);
+  if (t) handleFile_(ctx, f, t.f, t.path);
+}
+
+/**
+ * Where items inside `folder` belong: {f: folder, path}, or null when `folder` is outside the root
+ * and the extra ids. The new owner's folders are their own target; an old-owner folder's target is
+ * its twin (created if needed). Decisions are cached per nightly run (the leg) in memory and props.
+ */
+function targetOf_(ctx, folder, depth) {
+  const id = folder.getId();
+  if (Object.prototype.hasOwnProperty.call(ctx.memo, id)) return ctx.memo[id];
+  const key = 'r:' + id;
+  let t = cachedTarget_(ctx, ctx.props.getProperty(key));
+  if (t === undefined) {
+    t = computeTarget_(ctx, folder, depth);
+    // A deferred twin is not cached, so a later execution tries again; out of scope is cached short.
+    if (t !== DEFERRED) {
+      try { ctx.props.setProperty(key, ctx.leg + '|' + (t ? t.f.getId() + '|' + t.path : '-')); } catch (e) { /* cache only */ }
+    } else t = null;
   }
-  const twinPath = path + '/' + twin.getName();
-  walk_(ctx, folder, twin, twinPath);
-  walk_(ctx, twin, twin, twinPath); // same pass, even if the parent's listing missed a new twin
+  ctx.memo[id] = t;
+  return t;
+}
+
+/** A cached decision from this leg: a target, null (out of scope), or undefined (not cached / stale). */
+function cachedTarget_(ctx, v) {
+  if (!v || v.indexOf(ctx.leg + '|') !== 0) return undefined;
+  const rest = v.slice(ctx.leg.length + 1);
+  if (rest === '-') return null;
+  const cut = rest.indexOf('|');
+  try { return { f: DriveApp.getFolderById(rest.slice(0, cut)), path: rest.slice(cut + 1) }; } catch (e) { return undefined; }
+}
+
+const DEFERRED = { deferred: true };
+
+function computeTarget_(ctx, folder, depth) {
+  if (depth > 100) return null;                               // a parent loop; never expected
+  const id = folder.getId();
+  if (id === ctx.c.rootId) return { f: folder, path: folder.getName() };
+  let up = null;
+  if (ctx.c.extraIds.indexOf(id) >= 0) {
+    const parking = parking_(ctx, ctx.root);
+    up = { f: parking, path: parking.getName() };
+  } else {
+    const parents = folder.getParents();
+    while (!up && parents.hasNext()) up = targetOf_(ctx, parents.next(), depth + 1);
+    if (!up) return null;
+  }
+  if (!isOld_(ctx, folder)) return { f: folder, path: up.path + '/' + folder.getName() };
+  let twin;
+  try { twin = twin_(ctx, folder, up.f); } catch (e) {
+    if (e.message !== TWIN_UNSURE) throw e;
+    log_(ctx, ['twin-deferred', up.path, folder.getName(), folder.getUrl(), '', '', '', 'could not check the existing twin; retry next run']);
+    return DEFERRED;                       // never guess: a wrong guess is a duplicate folder
+  }
+  return { f: twin, path: up.path + '/' + twin.getName() };
 }
 
 function handleFile_(ctx, f, target, path) {
@@ -53,9 +169,12 @@ function handleFile_(ctx, f, target, path) {
 
   const copy = f.makeCopy(f.getName(), target);
   const link = mirrorLinkSharing_(f, copy);
-  const others = f.getEditors().concat(f.getViewers())
-    .map((u) => u.getEmail())
-    .filter((e) => e && e !== ctx.c.oldOwner && e !== ctx.me);
+  let others;
+  try {
+    others = f.getEditors().concat(f.getViewers())
+      .map((u) => u.getEmail())
+      .filter((e) => e && e !== ctx.c.oldOwner && e !== ctx.me);
+  } catch (e) { others = ['check: ' + e.message]; }      // the copy exists: mark and log it whatever happens
   markOriginal_(ctx, f, copy, path);
   ctx.props.setProperty('f:' + id, copy.getId());
   ctx.moved.push(f.getName());

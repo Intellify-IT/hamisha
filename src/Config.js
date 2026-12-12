@@ -12,6 +12,8 @@ const DEFAULTS = Object.freeze({
   idleDays: 2,           // only files untouched this long are moved, so live work isn't disrupted
   runHour: 2,            // daily run hour, in the project's time zone
   limitMs: 5 * 60 * 1000, // stop before Apps Script's 6-minute cap and resume shortly after
+  maxRunsPerDay: 6,      // a pass pauses for the day after this many executions (pass-paused)...
+  maxMinutesPerDay: 30,  // ...or this many minutes; Apps Script's daily trigger runtime is shared
   prefix: '[MOVED] ',    // marks an original that has been replaced by a copy
   parkingName: '00 Moved here',
   logName: 'Hamisha · ownership log',

@@ -158,11 +158,12 @@ test('a file the old owner saves into a twin folder later is copied in place', (
   assert.ok(actions(w, 'copied').some((r) => r[2] === 'Team update 11 Dec'), 'logged');
 });
 
-test('a twin is walked in the same pass it is created', () => {
+test('a twin is filled in the same pass it is created', () => {
   const { w, api } = setupWorld();
-  nextNight(w); api.run();
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
   const twin = twinOf(w, 'client', '01 Plans')[0];
-  assert.equal(w.state.props.get('done:' + twin.id), w.state.props.get('pass'), 'twin finished in this pass');
+  assert.equal(childrenNamed(w, twin.id, 'Brief').length, 1, 'the old file is copied into the new twin this pass');
 });
 
 test('never creates a second twin when the saved twin id cannot be read', () => {
@@ -251,4 +252,219 @@ test('a late mark is not applied when the original was edited after it was copie
   nextNight(w); nextNight(w); api.run();
   assert.equal(w.items.get('kit2').name, 'palette.png', 'not pointed away from newer content');
   assert.ok(actions(w, 'mark-failed').some((r) => r[2] === 'palette.png' && /edited after/.test(r[7])));
+});
+
+// --- HAMISHA-S04: find old-owner items by Drive search; a pass fits the quota; resumes continue ---
+
+/** Run tonight's pass the way the triggers would: run(), then resume() while one is scheduled. */
+function night(w, api, cap = 20) {
+  let res = api.run();
+  let execs = 1;
+  while (!res.finished && execs < cap && w.state.triggers.some((t) => t.getHandlerFunction() === 'resume')) {
+    res = api.resume();
+    execs++;
+  }
+  return { res, execs };
+}
+const fileSearches = (w) => w.state.searches.filter((s) => !s.folders && s.start === 0);
+
+test('2,000 owned files and 5 old-owner files in twins: one pass, within the budget', () => {
+  const { w, api } = setupWorld();
+  nextNight(w); api.run();                                  // first night: the twin of 01 Plans exists
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  const web = w.make('folder', { id: 'web', name: 'Websites', parents: ['client'] });
+  for (let i = 0; i < 2000; i++) w.make('file', { name: 'photo-' + i + '.jpg', parents: [web.getId()], size: 1 });
+  for (let i = 0; i < 3; i++) w.make('file', { name: 'Update ' + i, owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [twin.id], updated: w.state.now - 5 * DAY });
+  for (let i = 0; i < 2; i++) w.make('file', { name: 'Hero ' + i + '.png', owner: OLD, parents: [web.getId()], updated: w.state.now - 5 * DAY });
+  w.state.cost = 50;                                        // every Drive call takes 50 ms
+  nextNight(w);
+  const { res, execs } = night(w, api);
+  assert.equal(res.finished, true, 'pass-done');
+  assert.ok(execs <= 6, 'within the default budget of 6 executions, took ' + execs);
+  for (let i = 0; i < 3; i++) assert.equal(childrenNamed(w, twin.id, 'Update ' + i).filter((x) => x.owner === ME).length, 1);
+  for (let i = 0; i < 2; i++) assert.equal(childrenNamed(w, 'web', 'Hero ' + i + '.png').filter((x) => x.owner === ME).length, 1);
+  assert.equal(twinOf(w, 'client', '01 Plans').length, 1, 'no duplicate twin');
+});
+
+test('a resumed pass continues the Drive search from its token, never restarts it', () => {
+  const { w, api } = setupWorld();
+  const old = w.make('folder', { id: 'old2', name: '02 Reports', owner: OLD, parents: ['client'] });
+  for (let i = 0; i < 40; i++) {
+    w.make('file', { id: 'r' + i, name: 'Report ' + i, owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [i % 2 ? old.getId() : 'client'],
+      updated: NOW - 9 * DAY });
+  }
+  w.state.cost = 1000;                                      // slow Drive: one execution can't do it all
+  nextNight(w);
+  const { res, execs } = night(w, api);
+  assert.equal(res.finished, true);
+  assert.ok(execs > 1, 'the pass spanned several executions');
+  assert.equal(fileSearches(w).length, 1, 'the file search started once this pass');
+  assert.ok(w.state.continued >= 1, 'resumes continued from the saved token');
+  const twins = twinOf(w, 'client', '02 Reports');
+  assert.equal(twins.length, 1, 'no duplicate twins across resumes');
+  for (let i = 0; i < 40; i++) {
+    const where = i % 2 ? twins[0].id : 'client';
+    assert.equal(childrenNamed(w, where, 'Report ' + i).filter((x) => x.owner === ME).length, 1, 'Report ' + i + ' copied once');
+  }
+});
+
+test('stops for the day after the execution budget, logs pass-paused, and the next night continues', () => {
+  const { w, api } = setupWorld({ maxRunsPerDay: 2 });
+  for (let i = 0; i < 60; i++) {
+    w.make('file', { id: 'p' + i, name: 'Paper ' + i, owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['client'], updated: NOW - 9 * DAY });
+  }
+  w.state.cost = 1000;
+  nextNight(w);
+  const first = night(w, api);
+  assert.equal(first.res.finished, false);
+  assert.equal(first.execs, 2, 'stopped at the budget');
+  assert.equal(actions(w, 'pass-paused').length, 1);
+  assert.ok(!w.state.triggers.some((t) => t.getHandlerFunction() === 'resume'), 'no resume after the budget');
+  const pass = w.state.props.get('pass');
+  let nights = 1;
+  let res = first.res;
+  while (!res.finished && nights < 10) { nextNight(w); res = night(w, api).res; nights++; }
+  assert.equal(res.finished, true);
+  assert.equal(w.state.props.get('pass'), pass, 'the paused pass was continued, not restarted');
+  assert.equal(fileSearches(w).length, 1, 'one search start for the whole pass');
+  for (let i = 0; i < 60; i++) assert.equal(childrenNamed(w, 'client', 'Paper ' + i).filter((x) => x.owner === ME).length, 1);
+});
+
+test('old-owner files outside the root and the extra ids are left alone', () => {
+  const { w, api } = setupWorld();
+  w.make('folder', { id: 'elsewhere', name: 'OCA', owner: OLD });
+  w.make('file', { id: 'oca-doc', name: 'Board pack', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['elsewhere'], updated: NOW - 9 * DAY });
+  w.make('file', { id: 'loose', name: 'Loose', owner: OLD, mime: MIME.GOOGLE_DOCS, updated: NOW - 9 * DAY });
+  nextNight(w); api.run();
+  assert.equal(w.items.get('oca-doc').name, 'Board pack');
+  assert.equal(w.items.get('loose').name, 'Loose');
+  assert.equal([...w.items.values()].filter((x) => x.name === 'Board pack' || x.name === 'Loose').length, 2, 'no copies');
+});
+
+test('a pass left by v1.2 (no leg) is replaced by a new pass, so its folder keys are not trusted', () => {
+  const { w, api } = setupWorld();
+  w.state.props.set('pass', '123');
+  w.state.props.set('done:plans', '123');                   // v1.2 finished this folder in its pass
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
+  assert.notEqual(w.state.props.get('pass'), '123');
+  const twin = twinOf(w, 'client', '01 Plans')[0];
+  assert.deepEqual(w.items.get('mine-in-plans').parents, [twin.id], 'my file in the old folder still moved');
+});
+
+// --- W3 notes on #6 ---
+
+test('one file that cannot be copied is logged once and does not stop the pass', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'locked', name: 'View-only deck', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY, copyFails: true });
+  w.make('file', { id: 'after', name: 'Later doc', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['client'], updated: NOW - 9 * DAY });
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true, 'pass-done despite the bad file');
+  assert.equal(childrenNamed(w, 'client', 'Later doc').filter((x) => x.owner === ME).length, 1);
+  const errs = () => actions(w, 'item-error').filter((r) => r[2] === 'View-only deck');
+  assert.equal(errs().length, 1);
+  assert.match(errs()[0][7], /copying is disabled/);
+  nextNight(w); api.run();
+  assert.equal(errs().length, 1, 'not logged again each night');
+});
+
+test('a saved search token that Drive no longer accepts restarts that search and the pass still finishes', () => {
+  const { w, api } = setupWorld();
+  nextNight(w); api.run();
+  w.state.props.set('passDone', '');                          // a pass in progress...
+  w.state.props.delete('phase:files');                        // ...still in its files search...
+  w.state.props.set('tok:files', 'expired');                  // ...whose token has expired
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
+  assert.equal(actions(w, 'search-restarted').length, 1);
+});
+
+test('a pass pauses for the day after maxMinutesPerDay', () => {
+  const { w, api } = setupWorld({ maxMinutesPerDay: 6 });
+  for (let i = 0; i < 60; i++) {
+    w.make('file', { name: 'Memo ' + i, owner: OLD, mime: MIME.GOOGLE_DOCS, parents: ['client'], updated: NOW - 9 * DAY });
+  }
+  w.state.cost = 1000;
+  nextNight(w);
+  const { res, execs } = night(w, api);
+  assert.equal(res.finished, false);
+  assert.equal(execs, 2, 'about 5 minutes each; the second passes 6 minutes');
+  assert.equal(actions(w, 'pass-paused').length, 1);
+});
+
+test('old-owner files inside an old folder are left to the files search, not handled twice', () => {
+  const { w, api } = setupWorld();
+  nextNight(w); api.run();
+  assert.equal(actions(w, 'copied').filter((r) => r[2] === 'Brief').length, 1);
+  assert.equal(childrenNamed(w, twinOf(w, 'client', '01 Plans')[0].id, 'Brief').length, 1);
+});
+
+test('a twin created mid-pass is swept for old-owner files saved into it', () => {
+  const { w, api } = setupWorld();
+  const reports = w.make('folder', { id: 'rep', name: '03 Reports', owner: OLD, parents: ['client'] });
+  w.make('file', { id: 'q1', name: 'Q1', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [reports.getId()], updated: NOW - 9 * DAY });
+  nextNight(w); api.run();
+  const twin = twinOf(w, 'client', '03 Reports')[0];
+  w.make('file', { id: 'q2', name: 'Q2', owner: OLD, mime: MIME.GOOGLE_DOCS, parents: [twin.id], updated: w.state.now - 5 * DAY });
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, twin.id, 'Q2').filter((x) => x.owner === ME).length, 1);
+  assert.equal(twinOf(w, 'client', '03 Reports').length, 1);
+});
+
+// --- W3 fix-check notes on #6 ---
+
+test('Drive quota exhaustion stops the execution instead of skipping every item and claiming pass-done', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'q', name: 'Quota doc', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    trashedFails: 'Service invoked too many times for one day: driveapp.' });
+  nextNight(w);
+  assert.throws(() => api.run(), /too many times/);
+  assert.equal(actions(w, 'pass-done').length, 0);
+  assert.equal(actions(w, 'item-error').length, 0);
+  w.items.get('q').trashedFails = null;                 // the quota resets
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Quota doc').filter((x) => x.owner === ME).length, 1);
+  assert.equal(actions(w, 'copied').filter((r) => r[2] === 'Quota doc').length, 1, 'the copy is logged for clean-up');
+});
+
+test('a quota error while listing who has access still logs the copy and marks the original', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'q2', name: 'Quota deck', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    editorsFail: 'Service invoked too many times for one day: driveapp.' });
+  nextNight(w); api.run();
+  w.items.get('q2').editorsFail = null;
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Quota deck').filter((x) => x.owner === ME).length, 1, 'one copy');
+  assert.equal(actions(w, 'copied').filter((r) => r[2] === 'Quota deck').length, 1, 'copied row for clean-up');
+  assert.equal(w.items.get('q2').name, '[MOVED] Quota deck');
+});
+
+test('a failure after the copy is made never leads to a second copy', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'half', name: 'Half done', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY,
+    editorsFail: 'Access denied: permissions' });
+  nextNight(w); api.run();
+  w.items.get('half').editorsFail = null;
+  nextNight(w); api.run();
+  nextNight(w); api.run();
+  assert.equal(childrenNamed(w, 'client', 'Half done').filter((x) => x.owner === ME).length, 1, 'one copy only');
+});
+
+test('an extra id that fails is logged as item-error and the pass still ends', () => {
+  const { w, api } = setupWorld({ extraIds: ['stuck'] });
+  w.make('file', { id: 'stuck', name: 'Stuck', owner: OLD, updated: NOW - 9 * DAY, copyFails: true });
+  nextNight(w); const res = api.run();
+  assert.equal(res.finished, true);
+  assert.equal(actions(w, 'item-error').filter((r) => r[2] === 'stuck').length, 1, 'logged by its id');
+});
+
+test('an error key is cleared once the item succeeds, so a later failure is logged again', () => {
+  const { w, api } = setupWorld();
+  w.make('file', { id: 'locked2', name: 'Locked', owner: OLD, parents: ['client'], updated: NOW - 9 * DAY, copyFails: true });
+  nextNight(w); api.run();
+  assert.ok(w.state.props.has('e:locked2'));
+  w.items.get('locked2').copyFails = false;
+  nextNight(w); api.run();
+  assert.ok(!w.state.props.has('e:locked2'), 'cleared on success');
+  assert.equal(childrenNamed(w, 'client', 'Locked').filter((x) => x.owner === ME).length, 1);
 });
