@@ -1,0 +1,26 @@
+# Dependabot (INTELLIFY-S01, Intellify org hygiene): one grouped PR per ecosystem per week, version and security
+# updates each grouped, at most one open PR per ecosystem, so Dependabot never breaks the branch cap (main + 2).
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directories: ["/"]
+    schedule: { interval: "weekly", day: "monday", time: "06:00", timezone: "Africa/Nairobi" }
+    open-pull-requests-limit: 1
+    groups:
+      npm:
+        applies-to: version-updates
+        patterns: ["*"]
+      npm_security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directories: ["/"]
+    schedule: { interval: "weekly", day: "monday", time: "06:00", timezone: "Africa/Nairobi" }
+    open-pull-requests-limit: 1
+    groups:
+      github_actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      github_actions_security:
+        applies-to: security-updates
+        patterns: ["*"]

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Module: bin/setup
+# Description: One-time setup per checkout: checks gitleaks and turns the git hooks on (core.hooksPath .githooks:
+#              pre-commit runs gitleaks on the staged change). Idempotent; bin/check also turns the hooks on.
+# Author: Vincent Wachira
+# Created: 2026-12-05
+# Last Modified: 2026-12-05 (INTELLIFY-S01: org hygiene)
+# Version: 1.0.0
+# Exit: 0 ready · 2 a tool is missing. Bash 3.2 compatible.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+command -v gitleaks >/dev/null 2>&1 || { echo "bin/setup: missing 'gitleaks' (brew install gitleaks)" >&2; exit 2; }
+git config core.hooksPath .githooks
+echo "bin/setup: hooks on (.githooks). Next: bin/check"
