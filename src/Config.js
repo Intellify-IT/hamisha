@@ -24,6 +24,7 @@ const DEFAULTS = Object.freeze({
   graceDays: 3,          // keep a marked original this long after its copy was made
   editMarginMs: 10 * 60 * 1000, // marking the original right after copying is not an edit
   maxSheetCells: 200000, // above this, sheets are compared by shape instead of every value
+  maxHashBytes: 50 * 1024 * 1024, // uploaded files above this are kept, not trashed (Apps Script blob limit)
 });
 
 /** Merged, validated config. SETTINGS comes from Settings.js. */

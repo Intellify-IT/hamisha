@@ -181,3 +181,23 @@ test('an upload marked on a later run is trashed after grace, even though the re
   assert.equal(w.items.get('kit').trashed, true, statusOf(w, logId, 'kit'));
   assert.deepEqual([...res.trashed], ['brand-kit.svg']);
 });
+
+test('gate (a): keeps an uploaded file whose copy has the same size but different bytes (md5)', () => {
+  const { w, cleaner, logId } = sweptWorld();
+  const copy = [...w.items.values()].find((x) => x.name === 'Logo.png' && x.owner === ME);
+  copy.bytes = 'tampered-same-size';
+  w.state.now += 4 * DAY;
+  cleaner.run();
+  assert.equal(statusOf(w, logId, 'png'), 'kept: file checksum differs');
+  assert.equal(w.items.get('png').trashed, false);
+});
+
+test('gate (a): keeps an uploaded file too large to checksum instead of trusting its size', () => {
+  const { w, cleaner, logId } = sweptWorld();
+  w.items.get('png').size = 60 * 1024 * 1024;
+  [...w.items.values()].find((x) => x.name === 'Logo.png' && x.owner === ME).size = 60 * 1024 * 1024;
+  w.state.now += 4 * DAY;
+  cleaner.run();
+  assert.equal(statusOf(w, logId, 'png'), 'kept: too large to checksum');
+  assert.equal(w.items.get('png').trashed, false);
+});
