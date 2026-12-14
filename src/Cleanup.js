@@ -174,7 +174,16 @@ function contentDiff_(ctx, original, copy) {
   const sa = original.getSize();
   const sb = copy.getSize();
   if (sa > 0 && sa !== sb) return 'file size differs';
+  if (sa > 0) {                            // uploaded file: same bytes, not just same size (V-O1 gate (a), hamisha#7)
+    if (sa > ctx.c.maxHashBytes) return 'too large to checksum';
+    if (md5_(original) !== md5_(copy)) return 'file checksum differs';
+  }
   return '';                               // other Google types (Slides, Forms…): checks above suffice
+}
+
+/** MD5 of a file's bytes, as text; DriveApp has no checksum field and Advanced Drive is not enabled. */
+function md5_(file) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, file.getBlob().getBytes()).join(',');
 }
 
 function stripBanner_(text) {

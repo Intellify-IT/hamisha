@@ -55,6 +55,7 @@ function createWorld({ me, now }) {
       isTrashed: () => { if (it.trashedFails) throw new Error(it.trashedFails); return it.trashed; },
       setTrashed: (v) => { it.trashed = v; return w; },
       getSize: () => it.size,
+      getBlob: () => ({ getBytes: () => (it.bytes !== undefined ? it.bytes : 'bytes-of-' + (it.src || it.id)).split('') }),
       getMimeType: () => it.mime,
       getLastUpdated: () => new Date(it.updated),
       getEditors: () => { if (it.editorsFail) throw new Error(it.editorsFail); return it.editors.map(user); },
@@ -65,7 +66,7 @@ function createWorld({ me, now }) {
       moveTo: (folder) => { it.parents = [folder.getId()]; return w; },
       makeCopy: (name, folder) => {
         if (it.copyFails) throw new Error('Access denied: copying is disabled for this file');
-        const c = make('file', { name, mime: it.mime, owner: state.me, parents: [folder.getId()], size: it.size,
+        const c = make('file', { name, mime: it.mime, owner: state.me, parents: [folder.getId()], size: it.size, src: it.src || it.id, bytes: it.bytes,
           tabs: it.tabs ? JSON.parse(JSON.stringify(it.tabs)) : undefined });
         if (state.texts.has(it.id)) state.texts.set(c.getId(), state.texts.get(it.id));
         return c;
@@ -153,6 +154,7 @@ function createWorld({ me, now }) {
         return b;
       },
     },
+    Utilities: { DigestAlgorithm: { MD5: 'MD5' }, computeDigest: (alg, bytes) => { state.calls++; return ('md5:' + bytes.join('')).split(''); } },
     MailApp: { sendEmail: (to, subject, body) => state.mails.push({ to, subject, body }) },
     Session: { getEffectiveUser: () => user(state.me) },
     Logger: { log: () => {} },
