@@ -25,7 +25,7 @@ Only an owner can delete a file, so the same project, deployed under the **old**
 - the grace period (3 days) since the copy was made has passed;
 - the copy exists, isn't trashed, and the old owner doesn't own it;
 - name and file type match, and nobody edited the original after it was copied;
-- the content matches: Docs text, Sheets values, file size for uploads.
+- the content matches: Docs text, Sheets values, and for uploads an MD5 match (files over `maxHashBytes` are kept).
 
 Emptied `[MOVED]` folders are trashed the same way. Every decision goes back into the log (*trashed*, *waiting*, or *kept: reason*). It uses the trash, not permanent deletion, so Drive keeps everything for 30 days. Set `cleanup: false` to verify and report without trashing.
 
@@ -80,4 +80,4 @@ No dependencies. Node 22 or later.
 
 Author: Vincent Wachira. MIT licence.
 
-Version 1.3 (12 Dec 2026: search instead of walking the tree; daily budget). Last updated 12 Dec 2026
+Version 1.3 (12 Dec 2026: search instead of walking the tree; daily budget; 14 Dec: uploads must match by MD5, #8). Last updated 26 Dec 2026
