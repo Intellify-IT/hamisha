@@ -18,6 +18,7 @@ const COL = { action: 0, title: 2, oldLink: 3, newId: 4, logged: 8, status: 9, w
 const ID_RE = /(?:\/d\/|\/folders\/|[?&]id=)([-\w]+)/;
 const BANNER = 'This document has moved.';
 const WAIT = 'waiting (grace period)';
+const DAY_LIMIT = 'waiting (daily limit)';
 
 function cleanup_(resuming) {
   const ctx = newContext_(resuming);
@@ -61,6 +62,7 @@ function cleanRow_(ctx, sheet, r, row, verify) {
 
   if (verdict === true) {
     if (!ctx.c.cleanup) return writeStatus_(sheet, r, status, 'verified (clean-up off)');
+    if (!takeTrashSlot_(ctx)) return writeStatus_(sheet, r, status, DAY_LIMIT);
     DriveApp.getFileById(oldId).setTrashed(true);
     ctx.trashed.push(String(row[COL.title]));
     return writeStatus_(sheet, r, status, 'trashed');
@@ -68,6 +70,16 @@ function cleanRow_(ctx, sheet, r, row, verify) {
   if (verdict === 'already') return writeStatus_(sheet, r, status, 'trashed (already)');
   if (verdict !== WAIT) ctx.kept++;
   writeStatus_(sheet, r, status, verdict);
+}
+
+/** One of today's maxTrashPerDay places (UTC day). Counted before the file is binned, so a crash never adds one. */
+function takeTrashSlot_(ctx) {
+  const day = new Date(now_()).toISOString().slice(0, 10);
+  const saved = String(ctx.props.getProperty('trashDay') || '').split('|');
+  const used = saved[0] === day ? Number(saved[1]) : 0;
+  if (used >= ctx.c.maxTrashPerDay) return false;
+  ctx.props.setProperty('trashDay', day + '|' + (used + 1));
+  return true;
 }
 
 /** Only touch the sheet when the status changes, so quiet days cost nothing. */

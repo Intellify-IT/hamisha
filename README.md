@@ -64,6 +64,7 @@ Then open each project in the Apps Script editor as its owner, run `setup()` onc
 | `digest` | `true` | Email a summary when files move or are trashed |
 | `logId` | — | Log sheet id; required for the clean-up role |
 | `graceDays` | `3` | Days a marked original is kept after its copy is made |
+| `maxTrashPerDay` | `149` | Items the clean-up may bin in one day, all runs together; the rest waits for the next day |
 | `cleanup` | `true` | `false` = verify and report only |
 | `maxHashBytes` | `52428800` | uploaded files are trashed only when their MD5 matches the copy; larger files are kept |
 

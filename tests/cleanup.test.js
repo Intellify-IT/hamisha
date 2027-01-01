@@ -201,3 +201,27 @@ test('gate (a): keeps an uploaded file too large to checksum instead of trusting
   assert.equal(statusOf(w, logId, 'png'), 'kept: too large to checksum');
   assert.equal(w.items.get('png').trashed, false);
 });
+
+test('a day never bins more than maxTrashPerDay, also across a resumed or second run', () => {
+  const { w, cleaner, logId } = sweptWorld({ maxTrashPerDay: 2 });
+  w.state.now += 4 * DAY;
+  const binned = () => [...w.items.values()].filter((i) => i.trashed).length;
+  assert.equal(cleaner.run().trashed.length, 2);
+  assert.equal(cleaner.resume().trashed.length, 0, 'a resumed run shares the same limit');
+  assert.equal(cleaner.run().trashed.length, 0, 'so does a second run on that day');
+  assert.equal(binned(), 2);
+  const waiting = log(w, logId).filter((r) => r[9] === 'waiting (daily limit)').length;
+  assert.ok(waiting >= 1, 'the log says why the rest waits');
+  w.state.now += DAY;
+  cleaner.run();
+  assert.equal(binned(), 4, 'the next day goes on');
+});
+
+test('the default limit is under 150 and a bad value stops the run', () => {
+  const { w, cleaner } = sweptWorld({ maxTrashPerDay: 'many' });
+  w.state.now += 4 * DAY;
+  assert.throws(() => cleaner.run(), /maxTrashPerDay/);
+  assert.equal(w.items.get('doc').trashed, false);
+  const cfg = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/Config.js'), 'utf8');
+  assert.ok(Number(cfg.match(/maxTrashPerDay: (\d+)/)[1]) < 150);
+});
