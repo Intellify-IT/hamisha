@@ -1,17 +1,71 @@
 #!/usr/bin/env bash
-# Deploy both roles after the local gate passes.
-#   sweep   → Apps Script project owned by the NEW owner  (.clasp.sweep.json,   clasp user $SWEEP_USER, default "new-owner")
-#   cleanup → Apps Script project owned by the OLD owner  (.clasp.cleanup.json, clasp user $CLEANUP_USER, default "old-owner")
+# Deploy both roles after the local gate passes, without ever losing the live settings (#9).
+#   cleanup → project owned by the OLD owner (.clasp.cleanup.json, clasp login $CLEANUP_USER, else old-owner): one Code.js
+#   sweep   → project owned by the NEW owner (.clasp.sweep.json, clasp login $SWEEP_USER, else new-owner): the src/ files + its Settings.js
+# Both are pulled and built before anything is pushed. For each: pull the live copy, take its settings and permissions (appsscript.json) from there, build, push only when something changed,
+# then pull again and compare. The live copy from before the push is kept in $HAMISHA_BACKUPS.
+# Usage: bin/deploy [--dry-run] [cleanup|sweep]    --dry-run shows what would change and pushes nothing.
 # Both config files are git-ignored; see .clasp.json.example.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-bin/check
-for target in sweep cleanup; do
+umask 077  # the kept live copies hold account names and folder ids
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+DRY=0; ONLY=""
+for a in "$@"; do
+  case "$a" in
+    --dry-run) DRY=1 ;;
+    cleanup | sweep) ONLY="$a" ;;
+    *) echo "usage: bin/deploy [--dry-run] [cleanup|sweep]" >&2; exit 2 ;;
+  esac
+done
+"${HAMISHA_CHECK:-bin/check}"
+SHA="$(git rev-parse --short HEAD)"
+if [ "$DRY" = 0 ] && [ -n "$(git status --porcelain -- src package.json bin)" ]; then
+  echo "deploy: commit first; a build must match a commit" >&2; exit 1
+fi
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+KEEP="${HAMISHA_BACKUPS:-$HOME/repo-backups/hamisha-live}"
+
+pull() { # pull <config> <user> <dir>
+  mkdir -p "$3"
+  node -e 'const f=require("fs"),c=JSON.parse(f.readFileSync(process.argv[1]));c.rootDir=".";f.writeFileSync(process.argv[2],JSON.stringify(c))' "$1" "$3/.clasp.json"
+  (cd "$3" && clasp pull --user "$2" >/dev/null)
+}
+
+TODO=()
+for target in cleanup sweep; do
+  [ -z "$ONLY" ] || [ "$ONLY" = "$target" ] || continue
   cfg=".clasp.$target.json"
   [ -f "$cfg" ] || { echo "skip $target: no $cfg"; continue; }
   user=$([ "$target" = sweep ] && echo "${SWEEP_USER:-new-owner}" || echo "${CLEANUP_USER:-old-owner}")
-  cp "$cfg" .clasp.json
-  echo "deploy $target as clasp user '$user'"
-  clasp push --user "$user" --force
+  live="$WORK/$target-live"; new="$WORK/$target-new"
+  pull "$cfg" "$user" "$live" || { echo "deploy: could not read the live $target project as clasp login '$user'; nothing pushed" >&2; exit 1; }
+  mkdir -p "$new"
+  cp "$live/.clasp.json" "$live/appsscript.json" "$new/"  # the live permissions stay: a new scope would stop the daily run until someone approves it
+  if [ -f "$live/Settings.js" ]; then
+    grep -q "^const SETTINGS = {" "$live/Settings.js" || { echo "deploy: $target has no live settings; nothing pushed" >&2; exit 1; }
+    for f in src/*.js; do case "$f" in src/Settings*.js) ;; *) cp "$f" "$new/" ;; esac; done
+    cp "$live/Settings.js" "$new/"
+  else
+    bin/build-single.mjs "$live/Code.js" "$new/Code.js" "$SHA"
+    [ -s "$new/Code.js" ] || { echo "deploy: the $target build is empty; nothing pushed" >&2; exit 1; }
+  fi
+  scopes() { node -p 'JSON.stringify((JSON.parse(require("fs").readFileSync(process.argv[1])).oauthScopes||[]).sort())' "$1"; }
+  [ "$(scopes "$live/appsscript.json")" = "$(scopes src/appsscript.json)" ] ||
+    echo "$target: note: the live permissions list differs from src/appsscript.json; the live one is kept"
+  rc=0; changed="$(diff -rq -I '^// Hamisha v.* single-file build of ' "$live" "$new")" || rc=$?
+  [ "$rc" -le 1 ] || { echo "deploy: could not compare $target; nothing pushed" >&2; exit 1; }
+  if [ -z "$changed" ]; then echo "$target: live already matches $SHA; nothing to push"; continue; fi
+  echo "$target: would change:"; echo "${changed//$WORK\//}"
+  TODO+=("$target:$user")
 done
-rm -f .clasp.json
+[ "$DRY" = 0 ] || exit 0
+
+for entry in ${TODO[@]+"${TODO[@]}"}; do
+  target="${entry%%:*}"; user="${entry#*:}"; new="$WORK/$target-new"
+  mkdir -p "$KEEP"; tar czf "$KEEP/$target-$(date +%Y%m%dT%H%M%S).tgz" -C "$WORK/$target-live" .
+  (cd "$new" && clasp push --user "$user" --force >/dev/null)
+  pull ".clasp.$target.json" "$user" "$WORK/$target-after"
+  diff -r "$new" "$WORK/$target-after" >/dev/null || { echo "deploy: $target does not match after the push; the old copy is in $KEEP" >&2; exit 1; }
+  echo "$target: $SHA is live and reads back the same"
+done

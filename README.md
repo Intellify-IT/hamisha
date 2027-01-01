@@ -38,8 +38,12 @@ cp src/Settings.example.js src/Settings.js     # fill in oldOwner and rootId
 cp .clasp.json.example .clasp.sweep.json      # scriptId of a project owned by the NEW owner
 cp .clasp.json.example .clasp.cleanup.json    # scriptId of a project owned by the OLD owner
 clasp login --user new-owner && clasp login --user old-owner   # one named login per account
-npm run deploy                                 # local gate, then clasp push to both
+cp .clasp.sweep.json .clasp.json && clasp push --user new-owner       # first time only
+cp .clasp.cleanup.json .clasp.json && clasp push --user old-owner     # first time only
+rm .clasp.json                                                        # so a bare clasp push cannot reach a live project
 ```
+
+After that, deploy with `bin/deploy --dry-run` (shows what would change) and then `npm run deploy`. It takes the settings and permissions from the live copy, so a push can never delete them, keeps the old live copy in `~/repo-backups/hamisha-live`, pushes only when something changed, and reads the result back. Set `CLEANUP_USER` or `SWEEP_USER` when your clasp logins have other names.
 
 Then open each project in the Apps Script editor as its owner, run `setup()` once and approve the permissions. That installs the daily trigger and runs straight away.
 
@@ -80,4 +84,4 @@ No dependencies. Node 22 or later.
 
 Author: Vincent Wachira. MIT licence.
 
-Version 1.3 (12 Dec 2026: search instead of walking the tree; daily budget; 14 Dec: uploads must match by MD5, #8). Last updated 26 Dec 2026
+Version 1.4 (12 Dec 2026: search instead of walking the tree; daily budget; 14 Dec: uploads must match by MD5, #8). Last updated 1 Jan 2027
