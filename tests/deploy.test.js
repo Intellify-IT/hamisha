@@ -43,7 +43,7 @@ if [ "$1" = pull ]; then cp "$id"/* .; else rm -f "$id"/*; cp ./* "$id"/; fi
   const run = (...args) => runWith({}, ...args);
   const runWith = (env, ...args) => spawnSync('bash', ['bin/deploy', ...args], {
     cwd: repo, encoding: 'utf8',
-    env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, HAMISHA_CHECK: 'true', HAMISHA_BACKUPS: path.join(dir, 'keep'), ...env },
+    env: { ...process.env, CLEANUP_USER: '', SWEEP_USER: '', PATH: `${stub}:${process.env.PATH}`, HAMISHA_CHECK: 'true', HAMISHA_BACKUPS: path.join(dir, 'keep'), ...env },
   });
   const pushes = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('\n').filter((l) => l.startsWith('push'));
   return { dir, repo, live, run, runWith, pushes };
@@ -129,4 +129,11 @@ test('a new source file must be given its place in the single-file build', (t) =
   assert.equal(r.status, 1);
   assert.match(r.stderr, /add Extra to ORDER/);
   assert.deepEqual(s.pushes(), []);
+});
+
+test('a login with another name is used', (t) => {
+  const s = setup(t);
+  const r = s.runWith({ CLEANUP_USER: 'default' }, 'cleanup');
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(s.pushes(), ['push default live-cleanup']);
 });

@@ -12,3 +12,4 @@
 - 2026-12-12 · In tests, two runs at the same clock share one pass id and the second does nothing. Advance a day between nightly runs.
 - 2026-12-12 · Walking every folder to find a few old-owner files spent the whole 5-minute budget on hundreds of our own photos; a folder that can't finish in one execution never gets its done-key, so every resume restarts it and burns the daily trigger quota. Search for the old owner's items instead, save the search token, and cap executions per day.
 - 2027-01-01 · `clasp push --force` replaces the whole project: pushing `src/` deleted a live `Code.js` and its settings in a dry check. Deploys now take settings and permissions from the live copy, push only a change and read it back (#9).
+- 2027-01-01 · The first real `CLEANUP_USER=default bin/deploy` stopped at its own gate: the deploy test read the login name from the shell. Tests set every variable the script reads (#9).
