@@ -6,7 +6,7 @@
  * Usage: bin/build-single.mjs <live Code.js> <out file> <short sha>
  * Exit 1 and no file when the live copy holds no single, complete SETTINGS block.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const ORDER = ['Config', 'Util', 'Log', 'Walker', 'Main', 'Cleanup'];
@@ -28,10 +28,13 @@ export function build(live, sources, version, sha) {
 }
 
 export function repoSources() {
+  const files = readdirSync(new URL('src/', root)).filter((f) => f.endsWith('.js') && !f.startsWith('Settings'));
+  const unknown = files.map((f) => f.slice(0, -3)).filter((name) => !ORDER.includes(name));
+  if (unknown.length) throw new Error(`add ${unknown.join(', ')} to ORDER in bin/build-single.mjs`);
   return ORDER.map((name) => readFileSync(new URL(`src/${name}.js`, root), 'utf8'));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [live, out, sha] = process.argv.slice(2);
   if (!sha) { console.error('usage: bin/build-single.mjs <live Code.js> <out file> <short sha>'); process.exit(2); }
   try {

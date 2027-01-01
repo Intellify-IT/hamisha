@@ -37,14 +37,16 @@ function setup(t) {
   const log = path.join(dir, 'clasp.log');
   fs.writeFileSync(path.join(stub, 'clasp'), `#!/bin/bash
 id=$(node -p 'JSON.parse(require("fs").readFileSync(".clasp.json")).scriptId'); echo "$1 $3 $(basename "$id")" >> "${log}"
+[ -z "$STUB_FAIL" ] || [ "$1 $(basename "$id")" != "$STUB_FAIL" ] || { [ "$1" = pull ] && exit 1; cp ./* "$id"/; echo '// lost' >> "$id/Main.js"; exit 0; }
 if [ "$1" = pull ]; then cp "$id"/* .; else rm -f "$id"/*; cp ./* "$id"/; fi
 `, { mode: 0o755 });
-  const run = (...args) => spawnSync('bash', ['bin/deploy', ...args], {
+  const run = (...args) => runWith({}, ...args);
+  const runWith = (env, ...args) => spawnSync('bash', ['bin/deploy', ...args], {
     cwd: repo, encoding: 'utf8',
-    env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, HAMISHA_CHECK: 'true', HAMISHA_BACKUPS: path.join(dir, 'keep') },
+    env: { ...process.env, PATH: `${stub}:${process.env.PATH}`, HAMISHA_CHECK: 'true', HAMISHA_BACKUPS: path.join(dir, 'keep'), ...env },
   });
   const pushes = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').split('\n').filter((l) => l.startsWith('push'));
-  return { dir, repo, live, run, pushes };
+  return { dir, repo, live, run, runWith, pushes };
 }
 
 test('a deploy keeps both live settings, reads back, and the next one pushes nothing', (t) => {
@@ -59,8 +61,9 @@ test('a deploy keeps both live settings, reads back, and the next one pushes not
   assert.equal(fs.readFileSync(path.join(s.live.sweep, 'Settings.js'), 'utf8'), `${SETTINGS}\n`);
   assert.ok(fs.existsSync(path.join(s.live.sweep, 'Cleanup.js')));
   assert.ok(!fs.existsSync(path.join(s.live.sweep, 'Settings.example.js')));
-  assert.deepEqual(s.pushes(), ['push default live-cleanup', 'push new-owner live-sweep']);
+  assert.deepEqual(s.pushes(), ['push old-owner live-cleanup', 'push new-owner live-sweep']);
   assert.equal(fs.readdirSync(path.join(s.dir, 'keep')).length, 2, 'the old live copies are kept');
+  git(s.repo, 'commit', '-qm', 'docs only', '--allow-empty'); // a new commit, the same code
   const again = s.run();
   assert.equal(again.status, 0, again.stderr);
   assert.match(again.stdout, /cleanup: live already matches/);
@@ -90,5 +93,40 @@ test('uncommitted source is refused', (t) => {
   const r = s.run();
   assert.equal(r.status, 1);
   assert.match(r.stderr, /commit first/);
+  assert.deepEqual(s.pushes(), []);
+});
+
+test('a sweep without its settings stops both pushes, not only its own', (t) => {
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.live.sweep, 'Settings.js'), '// empty\n');
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /sweep has no live settings/);
+  assert.deepEqual(s.pushes(), []);
+});
+
+test('a live project that cannot be read stops both pushes and names the login', (t) => {
+  const s = setup(t);
+  const r = s.runWith({ STUB_FAIL: 'pull live-sweep' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /live sweep project as clasp login 'new-owner'/);
+  assert.deepEqual(s.pushes(), []);
+});
+
+test('a push that does not read back the same fails and points at the kept copy', (t) => {
+  const s = setup(t);
+  const r = s.runWith({ STUB_FAIL: 'push live-sweep' }, 'sweep');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /does not match after the push/);
+  assert.equal(fs.statSync(path.join(s.dir, 'keep')).mode & 0o077, 0, 'only the owner can read the kept copy');
+});
+
+test('a new source file must be given its place in the single-file build', (t) => {
+  const s = setup(t);
+  fs.writeFileSync(path.join(s.repo, 'src', 'Extra.js'), '// x\n');
+  git(s.repo, 'add', '-A'); git(s.repo, 'commit', '-qm', 'extra');
+  const r = s.run();
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /add Extra to ORDER/);
   assert.deepEqual(s.pushes(), []);
 });
