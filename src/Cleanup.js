@@ -18,8 +18,17 @@ const COL = { action: 0, title: 2, oldLink: 3, newId: 4, logged: 8, status: 9, w
 const ID_RE = /(?:\/d\/|\/folders\/|[?&]id=)([-\w]+)/;
 const BANNER = 'This document has moved.';
 const WAIT = 'waiting (grace period)';
+const DAY_LIMIT = 'waiting (daily limit)';
+const DAY_FULL = 'DAY_FULL';
+const DAY_WINDOW_MS = 20 * 60 * 60 * 1000;
 
 function cleanup_(resuming) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return { finished: false, trashed: [], kept: 0 }; // another run is busy
+  try { return cleanupLocked_(resuming); } finally { lock.releaseLock(); }
+}
+
+function cleanupLocked_(resuming) {
   const ctx = newContext_(resuming);
   ctx.trashed = [];
   ctx.kept = 0;
@@ -42,8 +51,9 @@ function cleanup_(resuming) {
     }
     finished = true;
   } catch (e) {
-    if (e.message !== TIME_UP) throw e;
-    ScriptApp.newTrigger('resume').timeBased().after(60 * 1000).create();
+    if (e.message === DAY_FULL) ctx.dayFull = true;           // the next nightly run goes on; no resume tonight
+    else if (e.message !== TIME_UP) throw e;
+    else ScriptApp.newTrigger('resume').timeBased().after(60 * 1000).create();
   }
   cleanupDigest_(ctx);
   return { finished: finished, trashed: ctx.trashed, kept: ctx.kept };
@@ -61,6 +71,10 @@ function cleanRow_(ctx, sheet, r, row, verify) {
 
   if (verdict === true) {
     if (!ctx.c.cleanup) return writeStatus_(sheet, r, status, 'verified (clean-up off)');
+    try { takeTrashSlot_(ctx); } catch (e) {
+      if (e.message === DAY_FULL) writeStatus_(sheet, r, status, DAY_LIMIT);
+      throw e;
+    }
     DriveApp.getFileById(oldId).setTrashed(true);
     ctx.trashed.push(String(row[COL.title]));
     return writeStatus_(sheet, r, status, 'trashed');
@@ -68,6 +82,23 @@ function cleanRow_(ctx, sheet, r, row, verify) {
   if (verdict === 'already') return writeStatus_(sheet, r, status, 'trashed (already)');
   if (verdict !== WAIT) ctx.kept++;
   writeStatus_(sheet, r, status, verdict);
+}
+
+/**
+ * One of the maxTrashPerDay places. The count starts with the first binned item and restarts 20 hours later, so one
+ * night never gets two limits and the next night is never skipped. Counted before the file is binned: a crash never
+ * adds one. An unreadable count stops the run.
+ */
+function takeTrashSlot_(ctx) {
+  const saved = ctx.props.getProperty('trashDay');
+  let since = now_(), used = 0;
+  if (saved !== null) {
+    const m = saved.match(/^(\d+)\|(\d+)$/);
+    if (!m) throw new Error('Hamisha: unreadable trashDay count, nothing binned');
+    if (now_() - Number(m[1]) < DAY_WINDOW_MS) { since = Number(m[1]); used = Number(m[2]); }
+  }
+  if (used >= ctx.c.maxTrashPerDay) throw new Error(DAY_FULL);
+  ctx.props.setProperty('trashDay', since + '|' + (used + 1));
 }
 
 /** Only touch the sheet when the status changes, so quiet days cost nothing. */
@@ -196,6 +227,7 @@ function cleanupDigest_(ctx) {
   if (!ctx.c.digest || !ctx.trashed.length) return;
   MailApp.sendEmail(ctx.me,
     'Hamisha clean-up: ' + ctx.trashed.length + ' verified original(s) moved to trash',
-    ctx.trashed.join('\n') + '\n\nKept for review: ' + ctx.kept +
+    ctx.trashed.join('\n') + (ctx.dayFull ? '\n\nDaily limit of ' + ctx.c.maxTrashPerDay + ' reached; the rest waits for the next night.' : '') +
+    '\n\nKept for review: ' + ctx.kept +
     '\nTrash keeps them for 30 days. Log: https://docs.google.com/spreadsheets/d/' + ctx.c.logId);
 }

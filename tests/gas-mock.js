@@ -139,6 +139,7 @@ function createWorld({ me, now }) {
       },
       openById: (id) => { tabsOf(id); return sheetApi(id); },
     },
+    LockService: { getScriptLock: () => ({ tryLock: () => !state.locked, releaseLock: () => {} }) },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (k) => (state.props.has(k) ? state.props.get(k) : null),
       setProperty: (k, v) => { state.props.set(k, String(v)); },

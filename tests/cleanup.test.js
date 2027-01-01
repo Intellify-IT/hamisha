@@ -201,3 +201,54 @@ test('gate (a): keeps an uploaded file too large to checksum instead of trusting
   assert.equal(statusOf(w, logId, 'png'), 'kept: too large to checksum');
   assert.equal(w.items.get('png').trashed, false);
 });
+
+test('a day never bins more than maxTrashPerDay, also across a resumed or second run', () => {
+  const { w, cleaner, logId } = sweptWorld({ maxTrashPerDay: 2 });
+  w.state.now += 4 * DAY;
+  const binned = () => [...w.items.values()].filter((i) => i.trashed).length;
+  assert.equal(cleaner.run().trashed.length, 2);
+  assert.equal(cleaner.resume().trashed.length, 0, 'a resumed run shares the same limit');
+  assert.equal(cleaner.run().trashed.length, 0, 'so does a second run on that day');
+  assert.equal(binned(), 2);
+  assert.equal(log(w, logId).filter((r) => r[9] === 'waiting (daily limit)').length, 1, 'the log says why it stopped');
+  assert.equal(w.state.triggers.filter((x) => x.getHandlerFunction() === 'resume').length, 0, 'no resume tonight');
+  assert.match(w.state.mails.filter((m) => /clean-up/.test(m.subject))[0].body, /Daily limit of 2 reached/);
+  w.state.now += DAY;
+  cleaner.run();
+  assert.equal(binned(), 4, 'the next night goes on');
+});
+
+test('midnight, UTC or Nairobi, does not start a new limit in the same night', () => {
+  const { w, cleaner } = sweptWorld({ maxTrashPerDay: 1 });
+  for (const at of [Date.UTC(2026, 10, 18, 23, 50), Date.UTC(2026, 10, 19, 20, 50)]) { // 02:50 and 23:50 Nairobi
+    w.state.now = at;
+    assert.equal(cleaner.run().trashed.length, 1);
+    w.state.now = at + 20 * 60 * 1000;
+    assert.equal(cleaner.resume().trashed.length, 0);
+  }
+});
+
+test('a run that finds another one busy does nothing', () => {
+  const { w, cleaner } = sweptWorld();
+  w.state.now += 4 * DAY;
+  w.state.locked = true;
+  assert.equal(cleaner.run().trashed.length, 0);
+  assert.equal(w.items.get('doc').trashed, false);
+});
+
+test('an unreadable count stops the run instead of lifting the limit', () => {
+  const { w, cleaner } = sweptWorld();
+  w.state.now += 4 * DAY;
+  w.state.props.set('trashDay', '2027-01-01|x');
+  assert.throws(() => cleaner.run(), /trashDay/);
+  assert.equal(w.items.get('doc').trashed, false);
+});
+
+test('the default limit is under 150 and a bad value stops the run', () => {
+  const { w, cleaner } = sweptWorld({ maxTrashPerDay: 'many' });
+  w.state.now += 4 * DAY;
+  assert.throws(() => cleaner.run(), /maxTrashPerDay/);
+  assert.equal(w.items.get('doc').trashed, false);
+  const cfg = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/Config.js'), 'utf8');
+  assert.ok(Number(cfg.match(/maxTrashPerDay: (\d+)/)[1]) < 150);
+});
