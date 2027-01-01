@@ -21,7 +21,7 @@ const DEFAULTS = Object.freeze({
   // Clean-up role (runs as oldOwner): trash originals once their copies are verified.
   logId: '',             // id of the log sheet the sweep writes; required for clean-up
   cleanup: true,         // set false to verify and report without trashing anything
-  maxTrashPerDay: 149,   // never bin more than this many items a day, all runs together
+  maxTrashPerDay: 149,   // never bin more than this many items a night, all runs together
   graceDays: 3,          // keep a marked original this long after its copy was made
   editMarginMs: 10 * 60 * 1000, // marking the original right after copying is not an edit
   maxSheetCells: 200000, // above this, sheets are compared by shape instead of every value
@@ -33,7 +33,7 @@ function config_() {
   const s = (typeof SETTINGS === 'object' && SETTINGS) ? SETTINGS : {};
   const c = Object.assign({}, DEFAULTS, s);
   if (!c.oldOwner || !c.rootId) throw new Error('Hamisha: set oldOwner and rootId in Settings.js');
-  if (!Number.isInteger(c.maxTrashPerDay) || c.maxTrashPerDay < 0) throw new Error('Hamisha: maxTrashPerDay must be a whole number');
+  if (!Number.isInteger(c.maxTrashPerDay) || c.maxTrashPerDay < 0) throw new Error('Hamisha: maxTrashPerDay must be a whole number, 0 or more');
   return c;
 }
 
